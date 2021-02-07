@@ -1,10 +1,12 @@
 let
-  haskellCompilerVersion = "ghc967";
+  haskellCompilerVersion = "ghc912";
   haskellPackagesOverlay = self: super: with super.haskell.lib; {
     haskellPackages = super.haskell.packages.${haskellCompilerVersion}.override {
       overrides = hself: hsuper: {
         purebred = hsuper.callPackage ./purebred.nix { };
         purebred-icu = hsuper.callPackage ./purebred-icu.nix { };
+        brick = hsuper.callHackage "brick" "2.9" { };
+        haskeline = hsuper.haskeline_0_8_5_0;
       };
     };
     make-purebred-with-packages = with-icu:
@@ -37,6 +39,8 @@ let
         haskell-language-server
         ormolu
         hie-bios
+        self.icu
+        self.talloc
         self.notmuch
         self.tmux
         self.gnumake
