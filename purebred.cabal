@@ -121,6 +121,7 @@ library
                      , Purebred.UI.Widgets
                      , Purebred.Undo
                      , Purebred.Version
+                     , Brick.Haskeline
   other-modules:       Paths_purebred
                      , Purebred.Storage.Client
                      , Purebred.Storage.Server
@@ -161,6 +162,8 @@ library
                      , time
                      , temporary
                      , word-wrap
+                     , haskeline >= 0.8.5.0
+                     , transformers
 
   if flag(with_lazyvector)
     cpp-options: -DLAZYVECTOR
@@ -182,6 +185,7 @@ test-suite unit
                      , TestProcess
                      , TestTagParser
                      , TestAddressBook
+                     , TestHaskeline
                      , LazyVector
   build-depends:       purebred
                      , async
@@ -191,6 +195,9 @@ test-suite unit
                      , purebred-email
                      , tasty
                      , tasty-hunit
+                     , brick
+                     , haskeline
+                     , vty
                      , tasty-quickcheck
                      , quickcheck-instances
                      , bytestring

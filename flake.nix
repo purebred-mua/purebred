@@ -112,6 +112,7 @@
     };
   in
   flake // {
+    legacyPackages = pkgs;
     packages = flake.packages // {
       default = self.packages.${system}.purebred-with-packages-icu;
       purebred-with-packages = makePurebredWithPackages false;
