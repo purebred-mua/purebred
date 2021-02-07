@@ -36,7 +36,7 @@ import Data.ByteString.Builder (toLazyByteString)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Reader (MonadIO, MonadReader, asks)
+import Control.Monad.Reader (MonadIO, MonadReader, ask, asks)
 import Control.Monad.State (MonadState)
 import System.Exit (die)
 
@@ -127,6 +127,8 @@ main = do
       , testReloadsThreadListAfterReply
       , testAbortsCompositionIfEditorExits
       , testSearchRelated
+      , testCancelPendingSearch
+      , testReplacePendingSearch
       , testReplyRendersNonASCIIHeadersCorrectly
       , testGroupReply
       , testSenderAttachmentReply
@@ -191,18 +193,102 @@ testAddressBookExpansion = purebredTmuxSession "addressbook expands To: by nick 
     step "accept CC"
     sendKeys "\r" (Regex "Cc:\\s\"Addy Mc. Donald")
 
+setUpPendingSearchConfig :: FilePath -> IO ()
+setUpPendingSearchConfig confdir = do
+  -- Keep the submission queued until the subsequent action has run by
+  -- executing both in a single Brick handler.
+  writeFile (confdir </> "purebred.hs") $ unlines
+    [ "{-# LANGUAGE DataKinds #-}"
+    , "{-# LANGUAGE OverloadedStrings #-}"
+    , "{-# LANGUAGE TypeApplications #-}"
+    , "import Purebred"
+    , "main :: IO ()"
+    , "main = purebred [usePlugin . tweakConfig $"
+    , "  over (confIndexView . ivSearchThreadsKeybindings)"
+    , "    ([ Keybinding (EvKey KEnter [])"
+    , "         (done"
+    , "           *> switchView @'Threads @'ListOfThreads"
+    , "           *> switchView @'Threads @'SearchThreadsEditor"
+    , "           *> abort"
+    , "           *> switchView @'Threads @'ListOfThreads)"
+    , "     , Keybinding (EvKey (KFun 2) []) (done !*> searchRelated)"
+    , "     ] <>)]"
+    ]
+  precompileConfig confdir
+
+testCancelPendingSearch :: PurebredTestCase
+testCancelPendingSearch =
+  purebredTmuxSession "cancelling reopened query preserves pending submission" $
+  \step -> do
+    confdir <- view envConfigDir <$> ask
+    liftIO $ setUpPendingSearchConfig confdir
+    startApplication
+    void $ waitForCondition
+      (Substring "Item 1 of 5") defaultRetries defaultBackoff
+
+    step "enter a query matching two threads"
+    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys "C-u" Unconditional
+    sendKeys "frase@host.example" (Substring "frase@host.example")
+
+    step "submit, reopen, and cancel before handling the queued submission"
+    sendKeys "Enter" (Regex $
+      "Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
+      "frase@host.example[[:space:]]+")
+
+    step "thread results agree with the restored submitted query"
+    void $ waitForCondition
+      (Substring "Item 1 of 2") defaultRetries defaultBackoff
+
+testReplacePendingSearch :: PurebredTestCase
+testReplacePendingSearch =
+  purebredTmuxSession "related search supersedes pending submission" $
+  \step -> do
+    confdir <- view envConfigDir <$> ask
+    liftIO $ setUpPendingSearchConfig confdir
+    startApplication
+
+    step "enter a query matching no threads"
+    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys "C-u" Unconditional
+    sendKeys "tag:doesnotexist" (Substring "tag:doesnotexist")
+
+    step "submit then search related before handling the queued submission"
+    sendKeys "F2" (Regex $
+      "Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
+      "frase@host.example[[:space:]]+")
+
+    step "the pending query does not overwrite the related search results"
+    void $ waitForCondition
+      (Substring "Item 1 of 2") defaultRetries defaultBackoff
+
 testSearchRelated :: PurebredTestCase
 testSearchRelated = purebredTmuxSession "searches related" $
   \step -> do
     startApplication
 
-    capture >>= put
-    assertSubstringS "Item 1 of 5"
+    waitForCondition
+      (Substring "Item 1 of 5") defaultRetries defaultBackoff >>= put
     assertRegexS (buildAnsiRegex ["37"] ["43"] [] <> "Aug'17 frase@host.exa")
 
     step "search related"
     sendKeys "+" (Substring "Item 1 of 2") >>= put
-    assertRegexS ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example")
+    void $ waitForCondition
+      (Regex ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example[[:space:]]+"))
+      defaultRetries defaultBackoff
+
+    step "cancel edits to the related search"
+    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys "discarded" (Substring "frase@host.examplediscarded")
+    sendKeys "Escape" (Regex $
+      "Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
+      "frase@host.example[[:space:]]+")
+
+    step "search related again without appending to the previous query"
+    sendKeys "+" (Substring "Item 1 of 2") >>= put
+    void $ waitForCondition
+      (Regex ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example[[:space:]]+"))
+      defaultRetries defaultBackoff
 
 -- https://github.com/purebred-mua/purebred/issues/336
 testAbortsCompositionIfEditorExits :: PurebredTestCase
@@ -255,7 +341,7 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
 
     step "focus query editor"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "query for receiver"
     sendLine "to:frase" (Substring "Item 1 of 2")
@@ -563,7 +649,7 @@ testSubstringMatchesAreCleared = purebredTmuxSession "substring match indicator 
 
     step "search for Lorem mail"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
     sendLine "Lorem ipsum" (Substring "Item 1 of 1")
@@ -594,7 +680,7 @@ testSubstringSearchInMailBody = purebredTmuxSession "search for substrings in ma
 
     step "search for Lorem mail"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
     sendLine "Lorem ipsum" (Substring "Item 1 of 1")
@@ -849,7 +935,7 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
 
     step "search for draft"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter new tag"
     sendLine "tag:draft" (Substring "Item 1 of 1")
@@ -997,6 +1083,12 @@ testOpenEntitiesSuccessfully = purebredTmuxSession "open entities successfully" 
     sendKeys "q" (Substring "This is a test mail for purebred")
     sendKeys "v" (Substring "text/plain")
 
+    step "resume and open the command editor again"
+    sendKeys "o" (Substring "Open With")
+    sendKeys "C-u" Unconditional
+    sendLine viewer (Substring "Close viewer")
+    sendKeys "Escape" (Not (Substring "Attachment viewer"))
+
 testAttachmentViewerExits :: PurebredTestCase
 testAttachmentViewerExits = purebredTmuxSession "attachment viewer exits automatically" $
   \step -> do
@@ -1063,6 +1155,12 @@ testOpenCommandDoesNotKillPurebred = purebredTmuxSession "open attachment does n
 
     step "Open with bogus command"
     sendLine "asdfasdfasdf" (Substring "ProcessError")
+
+    step "the editor resumes after a failed command"
+    sendKeys "o" (Substring "Open With")
+    sendKeys "C-u" Unconditional
+    sendKeys "anotherNonexistentCommand" (Substring "anotherNonexistentCommand")
+    sendKeys "Escape" (Substring "text/plain")
 
 testShowsMailEntities :: PurebredTestCase
 testShowsMailEntities = purebredTmuxSession "shows mail entities successfully" $
@@ -1562,14 +1660,14 @@ testUserCanManipulateNMQuery =
           sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
           step "delete all input"
-          sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+          sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] []))
 
           step "search for non existing tags yielding no results"
           sendLine "does not match anything" (Substring "No items")
 
           step "search for mail correctly tagged"
           sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "does"))
-          sendKeys "C-u" (Regex (buildAnsiRegex [] ["37"] []))
+          sendKeys "C-u" (Regex (buildAnsiRegex [] ["39"] []))
 
           step "enter new tag"
           sendLine "tag:replied" (Substring "Item 1 of 1")
@@ -1709,7 +1807,7 @@ testSendMail =
           sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
           step "delete all input"
-          sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+          sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] []))
 
           step "enter sent tags"
           sendLine "tag:sent" (Substring "Draft mail subject")
@@ -1752,7 +1850,7 @@ testSendFailureHandling =
     sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
     step "delete all input"
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] []))
 
     step "enter sent tags"
     sendLine "tag:sent" (Substring "Draft mail subject")
@@ -1768,7 +1866,7 @@ testReplyRendersNonASCIIHeadersCorrectly =
     sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
     step "delete all input"
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for msg <1234@url>"
     sendLine "id:1234@url" (Substring "Item 1 of 1")
@@ -1791,7 +1889,7 @@ testGroupReply =
     sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
     step "delete all input"
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for msg <20170817035004.55C4580B8F@host.example>"
     sendLine "id:20170817035004.55C4580B8F@host.example" (Substring "Item 1 of 1")
@@ -1815,7 +1913,7 @@ testSenderAttachmentReply =
     sendKeys ":" (Regex (buildAnsiRegex [] ["37"] [] <> "tag"))
 
     step "delete all input"
-    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
+    sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for multipart message"
     sendLine "multipart/mixed" (Substring "Item 1 of 1")
@@ -1840,7 +1938,7 @@ findMail ::
 findMail step query = do
   step ("search for mail with query: " <> query)
   sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
-  sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
+  sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
   step "enter free text search"
   sendLine query (Substring "Item 1 of 1")
 

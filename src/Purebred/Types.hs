@@ -136,6 +136,7 @@ module Purebred.Types
   , confCharsets
   , confPlugins
   , confAddressBook
+  , confHaskeline
 
     -- ** Notmuch Configuration
   , NotmuchSettings(..)
@@ -207,10 +208,21 @@ module Purebred.Types
   , AddressBook(..)
   , addressBookSearch
 
+  -- ** HaskelineSettings
+  , HaskelineSettings(..)
+  , hsSearchWidget
+  , hsOpenCommand
+  , HaskelineWidgetConfig(..)
+  , hwcAutoAddHistory
+  , hwcHistoryFile
+
   -- * Internals
   , ListWithLength(..)
   , listList
   , listLength
+  , HaskelineWidgets(..)
+  , hwSearch
+  , hwOpenCommand
 
   , module Purebred.Types.Event
   , module Purebred.Types.UI
@@ -230,6 +242,11 @@ import qualified Brick.Widgets.FileBrowser as FB
 import Brick.Widgets.Dialog (Dialog)
 import Control.Lens ( Getter, Lens', lens, to )
 import Control.DeepSeq (NFData(rnf), force)
+import Control.Lens
+import Control.Concurrent.STM (TChan)
+import qualified Data.Map as Map
+import Control.Monad.State
+import Control.Monad.Except (MonadError)
 import Control.Concurrent (ThreadId)
 import qualified Control.Concurrent.Async as Async
 import qualified Data.ByteString as B
@@ -241,11 +258,14 @@ import qualified Graphics.Vty.Input.Events as Vty
 import Data.Time (UTCTime)
 import qualified Data.CaseInsensitive as CI
 import qualified Data.Vector as V
+import Data.List.NonEmpty (NonEmpty)
+import System.Exit (ExitCode(..))
+import System.Process.Typed (ProcessConfig)
 
 import Notmuch (Tag)
 import Data.MIME
 
-import Purebred.UI.Widgets (StatefulEditor)
+import qualified Brick.Haskeline as HB
 import {-# SOURCE #-} Purebred.Plugin.Internal
 import Purebred.Storage.Server
 import Purebred.Types.Error
@@ -256,6 +276,7 @@ import Purebred.Types.UI
 import Purebred.Types.String
 import Purebred.Types.Presentation
 import Purebred.Types.AddressBook
+import Purebred.UI.Widgets (StatefulEditor)
 
 {-# ANN module ("HLint: ignore Avoid lambda" :: String) #-}
 
@@ -289,7 +310,7 @@ data ThreadsView = ThreadsView
     { _miListOfMails  :: ListWithLength V.Vector (Toggleable NotmuchMail)
     , _miListOfThreads :: ListWithLength Items (Toggleable NotmuchThread)
     , _miListOfThreadsGeneration :: Generation
-    , _miSearchThreadsEditor :: StatefulEditor T.Text Name
+    , _miSearchThreadsEditor :: HB.Widget Name PurebredEvent
     , _miMailTagsEditor :: E.Editor T.Text Name
     , _miThreadTagsEditor :: E.Editor T.Text Name
     , _miNewMail :: Int
@@ -311,7 +332,7 @@ miListOfThreadsGeneration :: Lens' ThreadsView Generation
 miListOfThreadsGeneration =
   lens _miListOfThreadsGeneration (\s b -> s { _miListOfThreadsGeneration = b })
 
-miSearchThreadsEditor :: Lens' ThreadsView (StatefulEditor T.Text Name)
+miSearchThreadsEditor :: Lens' ThreadsView (HB.Widget Name PurebredEvent)
 miSearchThreadsEditor = lens _miSearchThreadsEditor (\m v -> m { _miSearchThreadsEditor = v})
 
 miMailTagsEditor :: Lens' ThreadsView (E.Editor T.Text Name)
@@ -331,7 +352,7 @@ data MailView = MailView
     , _mvHeadersState :: HeadersState
     , _mvAttachments :: L.List Name WireEntity
     , _mvSaveToDiskPath :: E.Editor T.Text Name
-    , _mvOpenCommand:: E.Editor T.Text Name
+    , _mvOpenCommand:: HB.Widget Name PurebredEvent
     , _mvPipeCommand :: E.Editor T.Text Name
     , _mvFindWordEditor :: E.Editor T.Text Name
     , _mvSearchIndex :: Int
@@ -350,7 +371,7 @@ mvAttachments = lens _mvAttachments (\mv hs -> mv { _mvAttachments = hs })
 mvSaveToDiskPath :: Lens' MailView (E.Editor T.Text Name)
 mvSaveToDiskPath = lens _mvSaveToDiskPath (\mv hs -> mv { _mvSaveToDiskPath = hs })
 
-mvOpenCommand :: Lens' MailView (E.Editor T.Text Name)
+mvOpenCommand :: Lens' MailView (HB.Widget Name PurebredEvent)
 mvOpenCommand = lens _mvOpenCommand (\mv hs -> mv { _mvOpenCommand = hs })
 
 mvPipeCommand :: Lens' MailView (E.Editor T.Text Name)
@@ -475,6 +496,7 @@ data Configuration = Configuration
     , _confCharsets :: CharsetLookup
     , _confPlugins :: [PluginDict]
     , _confAddressBook :: [AddressBook]
+    , _confHaskeline :: HaskelineSettings
     }
     deriving (Generic, NFData)
 
@@ -514,6 +536,33 @@ confPlugins = lens _confPlugins (\conf x -> conf { _confPlugins = x })
 confAddressBook :: Lens' Configuration [AddressBook]
 confAddressBook = lens _confAddressBook (\conf x -> conf { _confAddressBook = x })
 
+confHaskeline :: Lens' Configuration HaskelineSettings
+confHaskeline = lens _confHaskeline (\c x -> c { _confHaskeline = x })
+
+data HaskelineWidgetConfig = HaskelineWidgetConfig
+  { _hwcAutoAddHistory :: Bool
+  , _hwcHistoryFile    :: Maybe FilePath
+  }
+  deriving (Generic, NFData)
+
+hwcAutoAddHistory :: Lens' HaskelineWidgetConfig Bool
+hwcAutoAddHistory = lens _hwcAutoAddHistory (\hwc b -> hwc { _hwcAutoAddHistory = b})
+
+hwcHistoryFile :: Lens' HaskelineWidgetConfig (Maybe FilePath)
+hwcHistoryFile = lens _hwcHistoryFile (\hwc f -> hwc { _hwcHistoryFile = f })
+
+
+data HaskelineSettings = HaskelineSettings
+  { _hsSearchWidget :: HaskelineWidgetConfig
+  , _hsOpenCommand :: HaskelineWidgetConfig
+  }
+    deriving (Generic, NFData)
+
+hsSearchWidget :: Lens' HaskelineSettings HaskelineWidgetConfig
+hsSearchWidget = lens _hsSearchWidget (\s x -> s { _hsSearchWidget = x })
+
+hsOpenCommand :: Lens' HaskelineSettings HaskelineWidgetConfig
+hsOpenCommand = lens _hsOpenCommand (\s x -> s { _hsOpenCommand = x })
 
 data ComposeViewSettings = ComposeViewSettings
     { _cvFromKeybindings :: [Keybinding 'ComposeView 'ComposeFrom]
@@ -692,6 +741,17 @@ aAttachmentProcess = lens _aAttachmentProcess (\as x -> as { _aAttachmentProcess
 aAttachmentGeneration :: Lens' Async Generation
 aAttachmentGeneration = lens _aAttachmentGeneration (\as x -> as { _aAttachmentGeneration = x })
 
+-- | HaskelineWidgets needed for AppState initialisation
+data HaskelineWidgets = HaskelineWidgets
+  { _hwSearch :: HB.Widget Name PurebredEvent
+  , _hwOpenCommand :: HB.Widget Name PurebredEvent
+  }
+
+hwSearch :: Lens' HaskelineWidgets (HB.Widget Name PurebredEvent)
+hwSearch = lens _hwSearch (\hw x -> hw { _hwSearch = x })
+
+hwOpenCommand :: Lens' HaskelineWidgets (HB.Widget Name PurebredEvent)
+hwOpenCommand = lens _hwOpenCommand (\hw x -> hw { _hwOpenCommand = x })
 
 -- | The application state holding state to render widgets, error
 -- management, as well as views and more.

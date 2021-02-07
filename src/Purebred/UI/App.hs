@@ -23,8 +23,9 @@ module Purebred.UI.App
   , initialViews
   ) where
 
-import Control.Lens (assign, use, view)
+import Control.Lens (prism, assign, use, view)
 import Control.Monad (when)
+import Control.Concurrent.STM (TMVar, readTVarIO, writeTVar, newTVarIO, tryTakeTMVar, putTMVar, newEmptyTMVarIO)
 import Control.Monad.State (get, gets, execStateT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Control.Concurrent.Async as Async
@@ -34,17 +35,22 @@ import qualified Data.Text.Lazy as T
 import Data.Time.Clock (UTCTime(..))
 import Data.Time.Calendar (fromGregorian)
 import Data.Proxy
+import qualified Data.Text
+import System.Console.Haskeline (InputT, getInputLineWithInitial)
+import GHC.Conc (TVar, atomically)
 
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
   , emptyWidget, showFirstCursor, vBox, vLimit, txt, padAll
   )
-import Brick.BChan (BChan)
+import Brick.BChan (BChan, writeBChan)
 import Brick.Focus (focusRing)
+import qualified Brick.Types as T
 import qualified Brick.Widgets.Edit as E
 import qualified Brick.Widgets.List as L
 import qualified Brick.Widgets.FileBrowser as FB
 import Brick.Widgets.Dialog (dialog, renderDialog)
+import qualified Brick.Main as M
 import qualified Graphics.Vty.Input.Events as Vty
 
 import Purebred.Storage.Server
@@ -52,7 +58,7 @@ import Purebred.Types
 import Purebred.Types.Presentation (MatchInfo(NoSearch), emptyBodyPresentation)
 import Purebred.UI.Keybindings
 import Purebred.UI.Index.Main
-import Purebred.UI.Actions (applySearch, initialCompose)
+import Purebred.UI.Actions (runSearch, initialCompose, openSubmittedCommand)
 import Purebred.UI.FileBrowser.Main
        (renderFileBrowser, renderFileBrowserSearchPathEditor)
 import Purebred.UI.Mail.Main (renderAttachmentsList, renderMailView)
@@ -63,9 +69,10 @@ import Purebred.UI.Views
         filebrowserView, focusedViewWidget, visibleViewWidgets,
         focusedViewName)
 import Purebred.UI.ComposeEditor.Main (attachmentsEditor, drawHeaders, renderConfirm)
-import Purebred.UI.Draw.Main (renderEditorWithLabel)
+import Purebred.UI.Draw.Main (renderEditorWithLabel, renderHaskeline)
 import Purebred.UI.Widgets (statefulEditor)
 import Purebred.UI.Notifications (showError)
+import qualified Brick.Haskeline as HB
 
 -- * Synopsis
 --
@@ -107,7 +114,7 @@ renderWidget :: AppState -> ViewName -> Name -> Widget Name
 renderWidget s _ ListOfThreads = renderListOfThreads s
 renderWidget s ViewMail ListOfMails = vLimit (view (asConfig . confMailView . mvIndexRows) s) (renderListOfMails s)
 renderWidget s _ MailAttachmentOpenWithEditor =
-  renderEditorWithLabel (Proxy @'MailAttachmentOpenWithEditor) "Open with:" s
+  renderHaskeline (Proxy @'MailAttachmentOpenWithEditor) "Open with:" (view (asMailView . mvOpenCommand) s) s
 renderWidget s _ MailAttachmentPipeToEditor =
   renderEditorWithLabel (Proxy @'MailAttachmentPipeToEditor) "Pipe to:" s
 renderWidget s _ ListOfMails = renderListOfMails s
@@ -118,7 +125,7 @@ renderWidget s _ ManageFileBrowserSearchPath = renderFileBrowserSearchPathEditor
 renderWidget s _ SaveToDiskPathEditor =
   renderEditorWithLabel (Proxy @'SaveToDiskPathEditor) "Save to file:" s
 renderWidget s _ SearchThreadsEditor =
-  renderEditorWithLabel (Proxy @'SearchThreadsEditor) "Query:" s
+  renderHaskeline (Proxy @'SearchThreadsEditor) "Query:" (view (asThreadsView . miSearchThreadsEditor) s) s
 renderWidget s _ ManageMailTagsEditor =
   renderEditorWithLabel (Proxy @'ManageMailTagsEditor) "Labels:" s
 renderWidget s _ ManageThreadTagsEditor =
@@ -170,7 +177,6 @@ handleViewEvent = f where
   f _ ConfirmDialog = dispatch eventHandlerConfirm
   f _ _ = dispatch nullEventHandler
 
-
 -- | Handling of application events. These can be keys which are
 -- pressed by the user or asynchronous events send by threads.
 --
@@ -185,7 +191,22 @@ appEvent (VtyEvent ev) = do
       [Vty.EvKey Vty.KEnter [], Vty.EvKey Vty.KEsc []]) $ do
         liftIO $ Async.cancel worker
         assign (asAsync . aAttachmentProcess) Nothing
-appEvent (AppEvent ev) = case ev of
+appEvent appev@(AppEvent ev) = case ev of
+  FromHBWidget tb ->
+    case view HB.tbNameL tb of
+      SearchThreadsEditor -> do
+        submitted <- T.zoom (asThreadsView . miSearchThreadsEditor) (HB.handleAppEvent appev)
+        mapM_ (\submission -> do
+          runSearch (Data.Text.pack (HB.submittedLine submission))
+          liftIO $ HB.acceptSubmission submission) submitted
+      MailAttachmentOpenWithEditor -> do
+        submitted <- T.zoom (asMailView . mvOpenCommand) (HB.handleAppEvent appev)
+        mapM_ (\submission -> do
+          openSubmittedCommand (HB.submittedLine submission)
+          liftIO $ HB.acceptSubmission submission) submitted
+      _ -> pure ()
+  FromHaskeline _ -> pure ()
+  HaskelineDied _ -> M.halt
   AttachmentProcessFinished gen result -> do
     curGen <- use (asAsync . aAttachmentGeneration)
     worker <- use (asAsync . aAttachmentProcess)
@@ -226,12 +247,14 @@ initialState
   -> BChan PurebredEvent
   -> Purebred.Storage.Server.Server
   -> (T.Text -> IO ())
+  -> HaskelineWidgets
   -> IO AppState
-initialState conf chan server sink = do
+initialState conf chan server sink widgets = do
   fb' <- FB.newFileBrowser
          FB.selectNonDirectories
          ListOfFiles
          (Just $ view (confFileBrowserView . fbHomePath) conf)
+
   let
     searchterms = view (confNotmuch . nmSearch) conf
     mi =
@@ -239,7 +262,7 @@ initialState conf chan server sink = do
             (ListWithLength (L.list ListOfMails mempty 1) (Just 0))
             (ListWithLength (L.list ListOfThreads mempty 1) (Just 0))
             firstGeneration
-            (statefulEditor $ E.editorText SearchThreadsEditor Nothing searchterms)
+            (view hwSearch widgets)
             (E.editorText ManageMailTagsEditor Nothing "")
             (E.editorText ManageThreadTagsEditor Nothing "")
             0
@@ -249,7 +272,7 @@ initialState conf chan server sink = do
            Filtered
            (L.list MailListOfAttachments mempty 1)
            (E.editorText SaveToDiskPathEditor Nothing "")
-           (E.editorText MailAttachmentOpenWithEditor Nothing "")
+           (view hwOpenCommand widgets)
            (E.editorText MailAttachmentPipeToEditor Nothing "")
            (E.editorText ScrollingMailViewFindWordEditor Nothing "")
            0 {- search match index -}
@@ -268,7 +291,7 @@ initialState conf chan server sink = do
     epoch = UTCTime (fromGregorian 2018 07 18) 1
     async = Async Nothing Nothing firstGeneration
     s = AppState conf chan server sink mi mv (initialCompose mailboxes) Nothing viewsettings fb undostack epoch async
-  execStateT applySearch s
+  execStateT (runSearch searchterms) s
 
 -- | Application event loop.
 theApp ::
