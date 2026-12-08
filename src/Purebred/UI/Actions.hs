@@ -43,6 +43,7 @@ module Purebred.UI.Actions (
   , edit
   , invokeEditor
   , openWithCommand
+  , openSubmittedCommand
   , pipeToCommand
 
   -- ** Keybinding Actions
@@ -458,9 +459,8 @@ class Resetable (v :: ViewName) (n :: Name) where
 
 instance Resetable 'Threads 'SearchThreadsEditor where
   reset = do
-    modifying (asThreadsView . miSearchThreadsEditor . HB.contentsL) clearZipper
     w <- use (asThreadsView . miSearchThreadsEditor)
-    liftIO $ HB.clearLine w
+    liftIO $ HB.cancelLine w
 
 instance Resetable 'ViewMail 'ManageMailTagsEditor where
   reset = modifying (asThreadsView . miMailTagsEditor . E.editContentsL) clearZipper
@@ -572,8 +572,6 @@ class Focusable (v :: ViewName) (n :: Name) where
 
 instance Focusable 'Threads 'SearchThreadsEditor where
   onFocusSwitch = pure ()
-    -- modifying (asThreadsView . miSearchThreadsEditor) (E.applyEdit gotoEOL)
-    -- modifying (asThreadsView . miSearchThreadsEditor) saveEditorState
 
 instance Focusable 'Threads 'ManageThreadTagsEditor where
   onFocusSwitch = do
@@ -874,12 +872,15 @@ openWithCommand =
     { _aDescription = ["ask for command to open attachment"]
     , _aAction = do
       w <- use (asMailView . mvOpenCommand)
-      cmd <- liftIO $ HB.submitLineSync w
-      case cmd of
-        (x:xs) -> stateSuspendAndResume $
-          openCommand' (MailcapHandler (Process (x :| xs) []) IgnoreOutput KeepTempfile)
-        [] -> assign asUserMessage (Just $ makeWarning StatusBar "Empty command")
+      liftIO $ HB.submitLine w
     }
+
+openSubmittedCommand :: String -> T.EventM Name AppState ()
+openSubmittedCommand cmd =
+  case cmd of
+    (x:xs) -> stateSuspendAndResume $
+      openCommand' (MailcapHandler (Process (x :| xs) []) IgnoreOutput KeepTempfile)
+    [] -> assign asUserMessage (Just $ makeWarning StatusBar "Empty command")
 
 -- | Wrapper for 'Brick.suspendAndResume' that runs a
 -- @StateT AppState IO a@ computation, instead of a plain @IO a@.
@@ -1395,7 +1396,8 @@ searchRelated = Action ["search related mail"] $ do
     Nothing -> runExceptT (throwError (InvalidQueryError "No authors availabe to perform search"))
       >>= either showError (const $ pure ())
     Just searchterm -> do
-      modifying (asThreadsView . miSearchThreadsEditor . HB.contentsL) (insertMany $ T.unpack searchterm)
+      w <- use (asThreadsView . miSearchThreadsEditor)
+      liftIO $ HB.setLine (T.unpack searchterm) w
       runSearch searchterm
 
 
@@ -1480,10 +1482,8 @@ isFileUnderCursor = maybe False (FB.fileTypeMatch [FB.RegularFile])
 --
 applySearch :: (MonadIO m, MonadState AppState m) => m ()
 applySearch = do
-  s <- get
-  let w = view (asThreadsView . miSearchThreadsEditor) s
-  searchterms <- liftIO $ HB.submitLineSync w
-  runSearch (T.pack searchterms)
+  w <- use (asThreadsView . miSearchThreadsEditor)
+  liftIO $ HB.submitLine w
 
 runSearch :: (MonadIO m, MonadState AppState m) => T.Text -> m ()
 runSearch searchterms = do

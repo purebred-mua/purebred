@@ -56,7 +56,7 @@ import Purebred.Types
 import Purebred.Types.Presentation (MatchInfo(NoSearch), emptyBodyPresentation)
 import Purebred.UI.Keybindings
 import Purebred.UI.Index.Main
-import Purebred.UI.Actions (runSearch, initialCompose)
+import Purebred.UI.Actions (runSearch, initialCompose, openSubmittedCommand)
 import Purebred.UI.FileBrowser.Main
        (renderFileBrowser, renderFileBrowserSearchPathEditor)
 import Purebred.UI.Mail.Main (renderAttachmentsList, renderMailView)
@@ -98,7 +98,7 @@ renderWidget :: AppState -> ViewName -> Name -> Widget Name
 renderWidget s _ ListOfThreads = renderListOfThreads s
 renderWidget s ViewMail ListOfMails = vLimit (view (asConfig . confMailView . mvIndexRows) s) (renderListOfMails s)
 renderWidget s _ MailAttachmentOpenWithEditor =
-  renderHaskeline "Open with:" (view (asMailView . mvOpenCommand) s)
+  renderHaskeline (Proxy @'MailAttachmentOpenWithEditor) "Open with:" (view (asMailView . mvOpenCommand) s) s
 renderWidget s _ MailAttachmentPipeToEditor =
   renderEditorWithLabel (Proxy @'MailAttachmentPipeToEditor) "Pipe to:" s
 renderWidget s _ ListOfMails = renderListOfMails s
@@ -109,7 +109,7 @@ renderWidget s _ ManageFileBrowserSearchPath = renderFileBrowserSearchPathEditor
 renderWidget s _ SaveToDiskPathEditor =
   renderEditorWithLabel (Proxy @'SaveToDiskPathEditor) "Save to file:" s
 renderWidget s _ SearchThreadsEditor =
-  renderHaskeline "Query:" (view (asThreadsView . miSearchThreadsEditor) s)
+  renderHaskeline (Proxy @'SearchThreadsEditor) "Query:" (view (asThreadsView . miSearchThreadsEditor) s) s
 renderWidget s _ ManageMailTagsEditor =
   renderEditorWithLabel (Proxy @'ManageMailTagsEditor) "Labels:" s
 renderWidget s _ ManageThreadTagsEditor =
@@ -174,8 +174,12 @@ appEvent appev@(AppEvent ev) =
   case ev of
     FromHBWidget tb ->
       case view HB.tbNameL tb of
-        SearchThreadsEditor -> T.zoom (asThreadsView . miSearchThreadsEditor) (HB.handleAppEvent appev)
-        MailAttachmentOpenWithEditor -> T.zoom (asMailView . mvOpenCommand) (HB.handleAppEvent appev)
+        SearchThreadsEditor -> do
+          submitted <- T.zoom (asThreadsView . miSearchThreadsEditor) (HB.handleAppEvent appev)
+          mapM_ (runSearch . Data.Text.pack) submitted
+        MailAttachmentOpenWithEditor -> do
+          submitted <- T.zoom (asMailView . mvOpenCommand) (HB.handleAppEvent appev)
+          mapM_ openSubmittedCommand submitted
         _ -> pure ()
     FromHaskeline _ -> pure ()
     HaskelineDied _ -> M.halt

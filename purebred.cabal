@@ -137,7 +137,6 @@ library
                      , dyre >= 0.9.1
                      , lens
                      , async
-                     , monad-loops
                      , brick >= 2.9 && < 2.10
                      , text-zipper
                      , vty >= 6
@@ -183,11 +182,15 @@ test-suite unit
                      , TestActions
                      , TestTagParser
                      , TestAddressBook
+                     , TestHaskeline
                      , LazyVector
   build-depends:       purebred
                      , purebred-email
                      , tasty
                      , tasty-hunit
+                     , brick
+                     , haskeline
+                     , stm
                      , tasty-quickcheck
                      , quickcheck-instances
                      , bytestring
