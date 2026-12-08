@@ -206,6 +206,18 @@ testSearchRelated = purebredTmuxSession "searches related" $
     sendKeys "+" (Substring "Item 1 of 2") >>= put
     assertRegexS ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example")
 
+    step "cancel edits to the related search"
+    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys "discarded" (Substring "frase@host.examplediscarded")
+    sendKeys "Escape" (Regex $
+      "Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
+      "frase@host.example[[:space:]]+")
+
+    step "search related again without appending to the previous query"
+    sendKeys "+" (Substring "Item 1 of 2") >>= put
+    assertRegexS ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
+      "frase@host.example[[:space:]]+")
+
 -- https://github.com/purebred-mua/purebred/issues/336
 testAbortsCompositionIfEditorExits :: PurebredTestCase
 testAbortsCompositionIfEditorExits = purebredTmuxSession "aborts composition if editor exits abnormally" $

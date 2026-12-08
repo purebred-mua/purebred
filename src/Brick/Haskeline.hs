@@ -13,21 +13,21 @@ module Brick.Haskeline
   , Widget
   , Config
   , ToBrick(..)
+  , ToBrickPayload(..)
   , tbNameL
   , handleEvent
   , handleEditorEvent
   , handleAppEvent
-  , submitLineSync
+  , submitLine
   , render
   , fromBrickChan
   , useBrick
-  , contentsL
+  , contents
+  , cursorPosition
   , configL
   , nameL
-  , submittedL
-  , lastSubmittedL
   , clearLine
-  , clearLineWithSeed
+  , cancelLine
   , setLine
   )
 where
@@ -37,28 +37,28 @@ import qualified Brick as B
 import qualified Brick.BChan as BC
 import GHC.Conc (atomically)
 import Data.Foldable (for_)
-import qualified Data.Text.Zipper as Z hiding (textZipper)
-import qualified Data.Text.Zipper.Generic as Z
 import qualified Control.Monad.Reader as MTL
 import Control.Concurrent
-import Control.Concurrent.STM (TVar, TMVar, TChan, readTChan, newTChan, writeTChan, tryTakeTMVar, takeTMVar, newTVarIO, newEmptyTMVarIO, readTVarIO, writeTVar, putTMVar)
-import Control.Monad.Loops (whileJust_)
-import Control.Concurrent.Async (withAsync)
+import Control.Concurrent.STM (TVar, TChan, readTChan, newTChan, writeTChan, newTVarIO, readTVar, readTVarIO, writeTVar)
+import Control.Concurrent.Async (withAsync, link)
 import Control.Lens (Prism', Lens', lens, view, use, review, preview, modifying)
+import Control.Monad (void)
+import Control.Exception (Exception, toException)
 import qualified Graphics.Vty as V
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Reader (ReaderT, runReaderT)
-import Control.Monad.Catch (MonadMask, MonadCatch, MonadThrow)
+import Control.Monad.Catch (MonadMask, MonadCatch, MonadThrow, try)
 import Control.Monad.Trans.Class (MonadTrans(..))
 import System.Console.Haskeline (runInputTBehavior, getInputLineWithInitial, Settings)
 import System.Console.Haskeline.Internal (
   Event(..), Key (..), BaseKey(KeyChar), Term(..), TermOps(..), hasShift,
-  simpleKey, Layout(..), LineChars, BaseKey(..), RunTerm(..),
+  simpleKey, Layout(..), BaseKey(..), RunTerm(..),
   CommandMonad, EvalTerm(..), setControlBits, ctrlKey,
   metaKey, saveKeys, graphemesToString, MonadReader(..), Behavior(..))
 
 data ToBrick n = MkToBrick
   { tbName :: n
+  , tbGeneration :: Integer
   , tbPayload :: ToBrickPayload
   }
 
@@ -70,9 +70,17 @@ data ToBrickPayload
   = LayoutRequest (MVar (Maybe Layout))
   | MoveToNextLine
   | PrintLines !String
-  | DrawLineDiff LineChars
+  | DrawLineDiff (String, String)
   | ClearLayout
   | LineSubmitted String
+
+-- Control events interrupt only the current read, preserving InputT's history.
+data LineControl
+  = ReplaceLine Integer String
+  | RestoreLine Integer
+  deriving Show
+
+instance Exception LineControl
 
 class HasHaskelineEvent n e | e -> n where
   _HaskelineEvent :: Prism' e (ToBrick n)
@@ -83,6 +91,8 @@ data Config n e = MkConfig
   , toAppEventType :: ToBrick n -> e
   , fromAppEventType :: e -> Maybe (ToBrick n)
   , configName :: n
+  , requestedGeneration :: TVar Integer
+  , activeGeneration :: TVar Integer
   }
 
 fromBrickChanL :: Lens' (Config n e) (TChan Event)
@@ -93,24 +103,14 @@ data Widget n e = MkWidget
   , current :: (String, String)
   , extent :: Maybe (Int, Int)
   , config :: Config n e
-  , submitted :: TMVar String -- ^ the submitted query string
-  , lastSubmitted :: Maybe String
-  , initialText :: TVar String -- ^ initial text seed
   }
 
-contentsL :: Lens' (Widget n e) (Z.TextZipper String)
-contentsL = lens getter setter
-  where
-    getter w =
-      let (pre, suff) = current w
-      in  Z.moveCursor (0, length pre)
-            (Z.textZipper [pre ++ suff] (Just 1))
+-- | Read-only display snapshot; changes arrive through application events.
+contents :: Widget n e -> String
+contents w = uncurry (++) (current w)
 
-    setter w z =
-      let line   = Z.currentLine z
-          (_, c) = Z.cursorPosition z
-          (pre, suff) = splitAt c line
-      in  w { current = (pre, suff) }
+cursorPosition :: Widget n e -> (Int, Int)
+cursorPosition w = (0, length (fst (current w)))
 
 currentL :: Lens' (Widget n e) (String, String)
 currentL = lens current (\w x -> w { current = x })
@@ -124,12 +124,6 @@ configL = lens config (\w x -> w { config = x })
 nameL :: Lens' (Widget n e) n
 nameL = lens name (\w x -> w { name = x })
 
-submittedL :: Lens' (Widget n e) (TMVar String)
-submittedL = lens submitted (\w x -> w { submitted = x })
-
-lastSubmittedL :: Lens' (Widget n e) (Maybe String)
-lastSubmittedL = lens lastSubmitted (\w x -> w { lastSubmitted = x })
-
 newWidget
   :: (HasHaskelineEvent n e)
   => BC.BChan e
@@ -138,9 +132,8 @@ newWidget
   -> IO (Widget n e)
 newWidget chan n seed = do
   fromBrick <- atomically newTChan
-  submit <- newEmptyTMVarIO
-  cancel <- newEmptyTMVarIO
-  seedVar <- newTVarIO seed
+  requested <- newTVarIO 0
+  active <- newTVarIO 0
 
   let cfg = MkConfig
         { fromBrickChan = fromBrick
@@ -148,6 +141,8 @@ newWidget chan n seed = do
         , toAppEventType = review _HaskelineEvent
         , fromAppEventType = preview _HaskelineEvent
         , configName = n
+        , requestedGeneration = requested
+        , activeGeneration = active
         }
 
   pure MkWidget
@@ -155,9 +150,6 @@ newWidget chan n seed = do
     , current = (seed, "")
     , extent = Nothing
     , config = cfg
-    , submitted = submit
-    , lastSubmitted = Nothing
-    , initialText = seedVar
     }
 
 withHaskeline
@@ -170,24 +162,33 @@ withHaskeline
   -> IO a
 withHaskeline chan n initial settings k = do
   w <- newWidget chan n initial
-  withAsync (runWidget w settings) $ \_ -> k w
+  withAsync (runWidget w settings) $ \worker -> link worker >> k w
 
 handleEvent :: (HasHaskelineEvent n e, Eq n) => BrickEvent n e -> EventM n (Widget n e) ()
 handleEvent (VtyEvent ev) = handleEditorEvent ev
-handleEvent ev@(AppEvent _) = handleAppEvent ev
+handleEvent ev@(AppEvent _) = void (handleAppEvent ev)
 handleEvent _ = pure ()
 
 handleAppEvent ::
   (HasHaskelineEvent n e, Eq n) =>
   BrickEvent n e ->
-  EventM n (Widget n e) ()
+  EventM n (Widget n e) (Maybe String)
 handleAppEvent (AppEvent e) = do
   name <- use nameL
   case preview _HaskelineEvent e of
-    Just (MkToBrick n p) | n == name -> handlePayload p
-    _ -> pure ()
-handleAppEvent _ = pure ()
+    Just (MkToBrick n generation p) | n == name -> do
+      cfg <- use configL
+      latest <- liftIO $ readTVarIO (requestedGeneration cfg)
+      case p of
+        -- Even stale layout requests must be answered to release the worker.
+        LayoutRequest _ -> handlePayload p >> pure Nothing
+        _ | generation /= latest -> pure Nothing
+        LineSubmitted s -> pure (Just s)
+        _ -> handlePayload p >> pure Nothing
+    _ -> pure Nothing
+handleAppEvent _ = pure Nothing
 
+handlePayload :: Eq n => ToBrickPayload -> EventM n (Widget n e) ()
 handlePayload (LayoutRequest mv) = do
       w <- get
       me <- lookupExtent (name w)
@@ -200,12 +201,9 @@ handlePayload (LayoutRequest mv) = do
           put w
 handlePayload MoveToNextLine = pure ()
 handlePayload (PrintLines _) = pure ()
-handlePayload (DrawLineDiff (pre, suff)) =
-      modifying currentL (const ( graphemesToString pre,
-               graphemesToString suff
-             ))
+handlePayload (DrawLineDiff line) = modifying currentL (const line)
 handlePayload ClearLayout = modifying currentL (const ("", ""))
-handlePayload (LineSubmitted s) = modifying lastSubmittedL (const (Just s))
+handlePayload (LineSubmitted _) = pure ()
 
 mkKeyEventMaybe :: V.Key -> [V.Modifier] -> Maybe Event
 mkKeyEventMaybe (V.KChar 'u') ms
@@ -229,6 +227,10 @@ mkKeyEventMaybe V.KUp ms =
     Just $ KeyInput [addModifiers ms $ simpleKey UpKey]
 mkKeyEventMaybe V.KDown ms =
     Just $ KeyInput [addModifiers ms $ simpleKey DownKey]
+mkKeyEventMaybe V.KHome ms =
+    Just $ KeyInput [addModifiers ms $ simpleKey Home]
+mkKeyEventMaybe V.KEnd ms =
+    Just $ KeyInput [addModifiers ms $ simpleKey End]
 mkKeyEventMaybe V.KEsc _ = Just $ KeyInput [simpleKey (KeyChar '\ESC')]
 mkKeyEventMaybe _ _ = Nothing
 
@@ -240,7 +242,7 @@ addModifiers (V.MCtrl : tl) (Key m (KeyChar c')) =
     addModifiers tl $ Key m (KeyChar $ setControlBits c')
 addModifiers (V.MCtrl : tl) k' = addModifiers tl . ctrlKey $ k'
 addModifiers (V.MMeta : tl) k' = addModifiers tl . metaKey $ k'
-addModifiers (V.MAlt : tl) k' = addModifiers tl k'
+addModifiers (V.MAlt : tl) k' = addModifiers tl . metaKey $ k'
 
 handleEditorEvent :: Eq n => V.Event -> EventM n (Widget n e) ()
 handleEditorEvent (V.EvResize _ _) = do
@@ -276,18 +278,16 @@ brickRunTerm c = do
         closeTerm = return ()
       }
   where
-    tag = MkToBrick (configName c)
     putStrOut' :: String -> IO ()
-    putStrOut' s = BC.writeBChan (toAppChan c) $ toAppEventType c $ tag $ PrintLines s
+    putStrOut' s = send c (PrintLines s)
 
     getLayout' :: IO Layout
     getLayout' = do
       mv <- newEmptyMVar
-      let e = toAppEventType c $ tag $ LayoutRequest mv
-      BC.writeBChan (toAppChan c) e
+      send c (LayoutRequest mv)
       ml <- takeMVar mv
       case ml of
-        Just l -> return $ l
+        Just l -> return l
         Nothing -> return $ Layout 0 0
 
     withGetEvent' ::
@@ -297,7 +297,7 @@ brickRunTerm c = do
       m a
     withGetEvent' f = f $ liftIO $ atomically $ readTChan (fromBrickChan c)
 
-newtype BrickTerm n m a = MkBrickTerm {unBrickTerm :: ReaderT (n, ToBrick n -> IO ()) m a}
+newtype BrickTerm n m a = MkBrickTerm {unBrickTerm :: ReaderT (n, ToBrickPayload -> IO ()) m a}
   deriving
     ( MonadIO,
       MonadMask,
@@ -306,7 +306,7 @@ newtype BrickTerm n m a = MkBrickTerm {unBrickTerm :: ReaderT (n, ToBrick n -> I
       Monad,
       Applicative,
       Functor,
-      MonadReader (n, ToBrick n -> IO ())
+      MonadReader (n, ToBrickPayload -> IO ())
     )
 
 instance MonadTrans (BrickTerm n) where
@@ -315,39 +315,30 @@ instance MonadTrans (BrickTerm n) where
 evalBrickTerm :: CommandMonad m => Config n e -> EvalTerm m
 evalBrickTerm c =
   EvalTerm
-    (flip runReaderT (configName c, send) . unBrickTerm)
+    (flip runReaderT (configName c, send c) . unBrickTerm)
     (MkBrickTerm . lift)
-  where
-    send = BC.writeBChan (toAppChan c) . toAppEventType c
 
 instance
   (MonadMask m, MonadIO m, MonadReader Layout m) =>
   Term (BrickTerm n m)
   where
-  drawLineDiff _ d = sendToBrick $ DrawLineDiff d
-  reposition _ d = sendToBrick $ DrawLineDiff d
+  drawLineDiff _ (pre, suff) = sendToBrick $ DrawLineDiff (graphemesToString pre, graphemesToString suff)
+  reposition _ (pre, suff) = sendToBrick $ DrawLineDiff (graphemesToString pre, graphemesToString suff)
   moveToNextLine _ = sendToBrick MoveToNextLine
   printLines ls = sendToBrick $ PrintLines (concat ls)
   clearLayout = sendToBrick ClearLayout
   ringBell _ = return ()
 
-askEnv :: Monad m => BrickTerm n m (n, ToBrick n -> IO ())
+askEnv :: Monad m => BrickTerm n m (n, ToBrickPayload -> IO ())
 askEnv = MkBrickTerm MTL.ask
 
 sendToBrick :: MonadIO m => ToBrickPayload -> BrickTerm n m ()
 sendToBrick p = do
-  (n, f) <- askEnv
-  liftIO (f (MkToBrick n p))
+  (_, f) <- askEnv
+  liftIO (f p)
 
 
-submitLineSync :: Widget n e -> IO String
-submitLineSync w = do
-  let sub = view submittedL w
-  _ <- atomically $ tryTakeTMVar sub
-  submitLine w
-  atomically $ takeTMVar sub
-
--- submit the line to Haskel. This is useful if Brick handles the action and you need to make sure Haskeline finalizes
+-- | Queue submission. The result arrives as a 'LineSubmitted' application event.
 submitLine :: Widget n e -> IO ()
 submitLine = atomically . flip writeTChan ev . view (configL . fromBrickChanL)
   where ev = KeyInput [simpleKey (KeyChar '\n')]
@@ -379,40 +370,40 @@ render
 
 runWidget :: Widget n e -> Settings IO -> IO ()
 runWidget w settings =
-  runInputTBehavior (useBrick (config w)) settings loop
+  runInputTBehavior (useBrick (config w)) settings (loop 0 (contents w))
   where
-    loop = whileJust_ readline processLine
-    readline = do
-      liftIO (readTVarIO (initialText w))
-      >>= \s -> getInputLineWithInitial "" (s, "")
-    processLine s = do
-      liftIO $ atomically $ do
-        writeTVar (initialText w) s
-        _ <- tryTakeTMVar (submitted w)
-        putTMVar (submitted w) s
-      liftIO $ BC.writeBChan (toAppChan (config w))
-             $ toAppEventType (config w)
-             $ MkToBrick (configName (config w)) (LineSubmitted s)
+    loop generation seed = do
+      liftIO $ atomically $ writeTVar (activeGeneration (config w)) generation
+      result <- try (getInputLineWithInitial "" (seed, ""))
+      case result of
+        Left (ReplaceLine next s) -> loop next s
+        Left (RestoreLine next) -> loop next seed
+        Right Nothing -> loop generation seed
+        Right (Just s) -> do
+          liftIO $ send (config w) (LineSubmitted s)
+          loop generation s
 
--- | Reset the current line to empty, without tearing down the
--- background input loop. Clears the seed used for the next line and
--- tells the running Haskeline session to kill the current line.
--- Note: Beware to read the current field right after issuing a
--- clearLine. The line clearance is processed on the next event tick
--- and not necessarily immediately.
+send :: Config n e -> ToBrickPayload -> IO ()
+send c payload = do
+  generation <- readTVarIO (activeGeneration c)
+  BC.writeBChan (toAppChan c) $
+    toAppEventType c (MkToBrick (configName c) generation payload)
+
+-- | Replace the buffer with an empty line.
 clearLine :: Widget n e  -> IO ()
-clearLine = clearLineWithSeed ""
+clearLine = setLine ""
 
-clearLineWithSeed :: String -> Widget n e -> IO ()
-clearLineWithSeed s w = do
-  atomically $ writeTVar (initialText w) s
-  setLine s w
+-- | Restore the last submitted or programmatically installed line.
+cancelLine :: Widget n e -> IO ()
+cancelLine = controlLine RestoreLine
 
+-- | Queue literal replacement, independent of editing mode and keybindings.
 setLine :: String -> Widget n e -> IO ()
-setLine s w = atomically $ do
-  let ch = view (configL . fromBrickChanL) w
-  -- move to end, kill the entire line
-  writeTChan ch (KeyInput [ctrlKey (simpleKey (KeyChar 'e'))])
-  writeTChan ch (KeyInput [ctrlKey (simpleKey (KeyChar 'U'))])
-  -- literally type in the seed
-  writeTChan ch (KeyInput (map (simpleKey . KeyChar) s))
+setLine s = controlLine (`ReplaceLine` s)
+
+controlLine :: (Integer -> LineControl) -> Widget n e -> IO ()
+controlLine command w = atomically $ do
+  let c = config w
+  generation <- (+ 1) <$> readTVar (requestedGeneration c)
+  writeTVar (requestedGeneration c) generation
+  writeTChan (fromBrickChan c) (ErrorEvent (toException (command generation)))
