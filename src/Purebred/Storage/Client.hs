@@ -23,10 +23,13 @@ module Purebred.Storage.Client
     -- ** Threads
     getThreads
   , getThreadMessages
+  , getThreadsByIds
+  , threadTagModify
   , countMessages
 
     -- ** Messages
   , messageTagModify
+  , messageTagRestore
   , mailFilepath
   , indexFilePath
   , unindexFilePath
@@ -45,7 +48,7 @@ import Data.Foldable (toList)
 import Data.Function (on)
 import Data.Functor.Compose (Compose(..))
 import Data.Maybe (fromMaybe)
-import Data.List (nub, sort)
+import qualified Data.Set as S
 import qualified Data.Text as T
 import Data.Traversable (for)
 import qualified System.Directory
@@ -57,7 +60,8 @@ import qualified Notmuch
 import Purebred.Storage.Server
 import Purebred.Storage.Tags (TagOp, tagItem, tags)
 import Purebred.System (tryIO)
-import Purebred.Types (NotmuchThread(..), NotmuchMail(..), decodeLenient, mailId, thId)
+import Purebred.Types
+  (NotmuchThread(..), NotmuchMail(..), MailTagSnapshot(..), decodeLenient, mailId, thId)
 import Purebred.Types.Error (Error(MessageNotFound, ThreadNotFound))
 import Purebred.Types.Items (Items, fromList)
 
@@ -117,11 +121,17 @@ messageTagModify
 messageTagModify ops msgs = runCommand $ \db ->
   for msgs $ \m -> do
     let m' = tagItem ops m
-    -- only act if tags actually changed
-    when (((/=) `on` (sort . nub . view tags)) m m') $
+    when (((/=) `on` (S.fromList . view tags)) m m') $
       getMessage db (view mailId m')
       >>= Notmuch.messageSetTags (view tags m')
     pure m'
+
+-- | Restore saved tags without comparing against the snapshot itself.
+messageTagRestore :: (Traversable t) => Call (t MailTagSnapshot) (t MailTagSnapshot)
+messageTagRestore msgs = runCommand $ \db ->
+  for msgs $ \m -> do
+    getMessage db (snapshotMailId m) >>= Notmuch.messageSetTags (snapshotTags m)
+    pure m
 
 -- | Returns the absolute path to the email. Typically used by the
 -- email parser.
@@ -146,18 +156,25 @@ getThreads expr = runCommand $ \db ->
     -- whether it will actually be lazy depends on the variant of
     -- 'Items' in use.  For a Vector, it is strict and non-chunked.
     >>= liftIO . fmap (fromList 128) . lazyTraverse threadToThread
-  where
-  threadToThread :: Notmuch.Thread a -> IO NotmuchThread
-  threadToThread m = do
+
+threadToThread :: Notmuch.Thread a -> IO NotmuchThread
+threadToThread m = do
     tgs <- Notmuch.tags m
     auth <- Notmuch.threadAuthors m
     NotmuchThread
-      <$> (fixupWhitespace . decodeLenient <$> Notmuch.threadSubject m)
-      <*> pure (view Notmuch.matchedAuthors auth)
-      <*> Notmuch.threadNewestDate m
-      <*> pure tgs
-      <*> Notmuch.threadTotalMessages m
-      <*> Notmuch.threadId m
+        <$> (fixupWhitespace . decodeLenient <$> Notmuch.threadSubject m)
+        <*> pure (view Notmuch.matchedAuthors auth)
+        <*> Notmuch.threadNewestDate m
+        <*> pure tgs
+        <*> Notmuch.threadTotalMessages m
+        <*> Notmuch.threadId m
+
+-- | Returns a vector of threads that match the Thread Id's
+--
+getThreadsByIds :: (Traversable t) => Call (t Notmuch.ThreadId) (V.Vector NotmuchThread)
+getThreadsByIds tids = runCommand $ \db -> do
+  threads <- traverse (liftIO . threadToThread <=< getThread db) tids
+  pure . V.fromList . toList $ threads
 
 -- | Returns a vector of *all* messages belonging to a collection of threads
 --
@@ -168,23 +185,49 @@ getThreadMessages threads = runCommand $ \db -> do
   mails <- traverse (liftIO . messageToMail) msgs
   pure . V.fromList . toList $ mails
 
-  where
-  -- Retrieve thread by ID.  libnotmuch does not provide a direct
-  -- way to query a thread.  Perform a general query and pop the
-  -- first result, or fail if the result is empty.
-  --
-  getThread db tid = do
-    t <- Notmuch.query db (Notmuch.Thread tid) >>= Notmuch.threads
-    maybe (throwError (ThreadNotFound tid)) pure (firstOf folded t)
+-- | Tag every message in the threads using its existing handle, returning
+-- the before and after snapshots.
+threadTagModify
+  :: (Traversable t)
+  => Call2 [TagOp] (t NotmuchThread) (V.Vector (MailTagSnapshot, MailTagSnapshot))
+threadTagModify ops threads = runCommand $ \db -> do
+  msgs <- Compose
+          <$> traverse (Notmuch.messages <=< getThread db . view thId) threads
+  changes <- for msgs $ \msg -> do
+    before <- liftIO $
+      MailTagSnapshot
+        <$> Notmuch.messageId msg
+        <*> Notmuch.threadId msg
+        <*> Notmuch.tags msg
+    let after = tagItem ops before
+    when (((/=) `on` (S.fromList . view tags)) before after) $
+      Notmuch.messageSetTags (view tags after) msg
+    pure (before, after)
+  pure . V.fromList . toList $ changes
 
-  messageToMail m = do
-    tgs <- Notmuch.tags m
-    NotmuchMail
-      <$> (fixupWhitespace . decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "Subject" m)
-      <*> (decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "From" m)
-      <*> Notmuch.messageDate m
-      <*> pure tgs
-      <*> Notmuch.messageId m
+messageToMail :: Notmuch.Message a mode -> IO NotmuchMail
+messageToMail m = do
+  tgs <- Notmuch.tags m
+  NotmuchMail
+    <$> (fixupWhitespace . decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "Subject" m)
+    <*> (decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "From" m)
+    <*> Notmuch.messageDate m
+    <*> pure tgs
+    <*> Notmuch.messageId m
+    <*> Notmuch.threadId m
+
+-- | Retrieve thread by ID.  libnotmuch does not provide a direct
+-- way to query a thread.  Perform a general query and pop the
+-- first result, or fail if the result is empty.
+--
+getThread
+  :: (MonadError Error m, MonadIO m)
+  => Notmuch.Database a
+  -> Notmuch.ThreadId
+  -> m (Notmuch.Thread a)
+getThread db tid = do
+  t <- Notmuch.query db (Notmuch.Thread tid) >>= Notmuch.threads
+  maybe (throwError (ThreadNotFound tid)) pure (firstOf folded t)
 
 indexFilePath :: Call2 FilePath [Notmuch.Tag] ()
 indexFilePath path tags_ = runCommand $ \db ->
