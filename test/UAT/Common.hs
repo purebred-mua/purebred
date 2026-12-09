@@ -19,6 +19,7 @@
 module UAT.Common
   ( PurebredTestCase
   , GlobalEnv(..)
+  , Env
   , purebredTmuxSession
   , envConfigDir
   , envMaildir

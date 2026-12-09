@@ -103,6 +103,7 @@
       };
       buildInputs = with pkgs; [
         notmuch
+        talloc
         tmux
         gnumake
         asciidoctor
