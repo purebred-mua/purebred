@@ -19,6 +19,7 @@ import Test.Tasty (defaultMain, testGroup)
 import qualified LazyVector
 import qualified TestMail
 import qualified TestActions
+import qualified TestProcess
 import qualified TestTagParser
 import qualified TestAddressBook
 
@@ -27,6 +28,7 @@ main = defaultMain $ testGroup "unit tests"
   [ TestMail.tests
   , TestTagParser.tests
   , TestActions.tests
+  , TestProcess.tests
   , TestAddressBook.addressbookTests
   , LazyVector.tests
   ]

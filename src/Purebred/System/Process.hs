@@ -18,6 +18,7 @@
 
 module Purebred.System.Process
   ( tryReadProcessStderr
+  , tryReadProcessStderrManaged
   , tryReadProcessStdout
   , handleExitCodeThrow
   , handleExitCodeTempfileContents
@@ -53,6 +54,9 @@ module Purebred.System.Process
 
 import GHC.Generics
 import Control.DeepSeq (NFData)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (concurrently)
+import Control.Exception (mask, onException)
 import Data.Bifunctor (bimap)
 import Data.Functor (($>))
 import Control.Monad.Catch (bracket, MonadMask)
@@ -60,6 +64,11 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Except (MonadError, throwError)
 import Control.Lens (Lens, Lens', _2, lens, over, view)
 import System.Process.Typed
+import qualified System.Process.Typed.Internal as Typed
+import qualified System.Process as Process
+import System.Posix.Signals (signalProcessGroup, sigKILL)
+import System.IO.Error (catchIOError, isDoesNotExistError)
+import System.IO (IOMode(ReadWriteMode), withFile)
 import System.IO.Temp (emptyTempFile, emptySystemTempFile)
 import System.FilePath ((</>))
 import System.Directory (removeFile, createDirectoryIfMissing)
@@ -200,6 +209,48 @@ tryReadProcessStderr ::
   => ProcessConfig stdoutIgnored stderr stdin
   -> m (ExitCode, Tainted LB.ByteString)
 tryReadProcessStderr pc = over _2 taint <$> tryIO (readProcessStderr pc)
+
+-- | Run a viewer without terminal access. Cancelling the calling thread
+-- kills its process group, including children whose launcher has exited.
+tryReadProcessStderrManaged
+  :: (MonadError Error m, MonadIO m)
+  => ProcessConfig () () ()
+  -> m (ExitCode, Tainted LB.ByteString)
+tryReadProcessStderrManaged pc = over _2 taint <$> tryIO
+  (withFile Typed.nullDevice ReadWriteMode $ \nullHandle ->
+   mask $ \restore -> Process.withCreateProcess (config nullHandle) $ \_ _ stderrHandle p -> do
+    -- Capture the group ID before starting a waiter that can reap the launcher.
+    pgid <- Process.getPid p >>= maybe
+      (ioError (userError "attachment viewer has no process ID")) pure
+    let killGroup =
+          catchIOError (signalProcessGroup sigKILL pgid) $ \e ->
+            if isDoesNotExistError e then pure () else ioError e
+        readStderr = case stderrHandle of
+          Just h -> LB.fromStrict <$> B.hGetContents h
+          Nothing -> ioError (userError "attachment viewer has no stderr pipe")
+        -- Polling also permits cancellation in a non-threaded runtime.
+        waitForExit = Process.getProcessExitCode p >>=
+          maybe (threadDelay 10000 *> waitForExit) pure
+    restore (concurrently waitForExit readStderr)
+      `onException` killGroup)
+  where
+    -- typed-process starts its waiter before returning the process handle.
+    config nullHandle = (Process.proc "" [])
+      { Process.cmdspec = Typed.pcCmdSpec pc
+      , Process.cwd = Typed.pcWorkingDir pc
+      , Process.env = Typed.pcEnv pc
+      , Process.std_in = Process.UseHandle nullHandle
+      , Process.std_out = Process.UseHandle nullHandle
+      , Process.std_err = Process.CreatePipe
+      , Process.close_fds = Typed.pcCloseFds pc
+      , Process.create_group = Typed.pcCreateGroup pc
+      , Process.delegate_ctlc = Typed.pcDelegateCtlc pc
+      , Process.detach_console = Typed.pcDetachConsole pc
+      , Process.create_new_console = Typed.pcCreateNewConsole pc
+      , Process.new_session = True
+      , Process.child_group = Typed.pcChildGroup pc
+      , Process.child_user = Typed.pcChildUser pc
+      }
 
 tryReadProcessStdout ::
      (MonadError Error m, MonadIO m)
