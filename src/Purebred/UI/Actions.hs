@@ -149,6 +149,7 @@ import Control.Lens
         Getting, Lens', folded, assign, modifying, preuse, use, uses
   )
 import Control.Concurrent (forkIO)
+import qualified Control.Concurrent.Async as Async
 import Control.Monad (unless, when, void, (>=>))
 import Control.Monad.Reader (runReaderT)
 import Control.Monad.State
@@ -879,7 +880,7 @@ openWithCommand =
 openSubmittedCommand :: String -> T.EventM Name AppState ()
 openSubmittedCommand cmd =
   case cmd of
-    (x:xs) -> stateSuspendAndResume $
+    (x:xs) ->
       openCommand' (MailcapHandler (Process (x :| xs) []) IgnoreOutput KeepTempfile)
     [] -> assign asUserMessage (Just $ makeWarning StatusBar "Empty command")
 
@@ -1740,20 +1741,25 @@ invokeEditor' = do
       (draftFileResoure maildir) (\_ fp -> proc cmd [fp]) tryReadProcessStderr
   fmap outputToText . runEntityCommand . entityCmd =<< mkEntity
 
--- | Write the serialised WireEntity to a temporary file. Pass the FilePath of
--- the temporary file to the command. Do not remove the temporary file, so
--- programs using sub-shells will be able to read the temporary file. Return an
--- error if either the WireEntity doesn't exist (e.g. not selected) or it can
--- not be serialised.
-openCommand' :: (MonadIO m, MonadMask m, MonadState AppState m) => MailcapHandler -> m ()
+-- | Launch an attachment viewer asynchronously, using the handler's
+-- temporary-file policy. Completion and errors are reported to the UI.
+openCommand' :: MailcapHandler -> T.EventM Name AppState ()
 openCommand' cmd =
-  selectedItemHelper (asMailView . mvAttachments) $ \ent ->
-    runExceptT (go ent) >>= either showError (const $ pure ())
+  selectedItemHelper (asMailView . mvAttachments) $ \ent -> do
+    hide ViewMail 0 MailAttachmentOpenWithEditor
+    switchMode' ViewMail MailListOfAttachments
+    chan <- use bChan
+    modifying (asAsync . aAttachmentGeneration) nextGeneration
+    gen <- use (asAsync . aAttachmentGeneration)
+    worker <- liftIO $ Async.async $ do
+      result <- runExceptT (void $ go ent)
+      writeBChan chan (AttachmentProcessFinished gen result)
+    assign (asAsync . aAttachmentProcess) (Just worker)
   where
     go ent = do
       bytes <- entityToBytes ent
       let entCmd = mailcapHandlerToEntityCommand cmd bytes
-                   & set ccRunProcess tryReadProcessStderr
+                   & set ccRunProcess tryReadProcessStderrManaged
       runEntityCommand entCmd
 
 -- | Pass the serialized WireEntity to a Bytestring as STDIN to the process. No

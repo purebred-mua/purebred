@@ -107,6 +107,8 @@ module Purebred.Types
 
     -- ** Concurrent actions
   , aValidation
+  , aAttachmentProcess
+  , aAttachmentGeneration
 
     -- ** Widgets
   , HeadersState(..)
@@ -246,6 +248,7 @@ import qualified Data.Map as Map
 import Control.Monad.State
 import Control.Monad.Except (MonadError)
 import Control.Concurrent (ThreadId)
+import qualified Control.Concurrent.Async as Async
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as B
 import qualified Data.Map as M
@@ -725,10 +728,18 @@ fbSearchPath = lens _fbSearchPath (\c x -> c { _fbSearchPath = x})
 -- concurrent/asynchronous actions
 data Async = Async
   { _aValidation :: Maybe ThreadId
+  , _aAttachmentProcess :: Maybe (Async.Async ())
+  , _aAttachmentGeneration :: Generation
   }
 
 aValidation :: Lens' Async (Maybe ThreadId)
 aValidation = lens _aValidation (\as x -> as { _aValidation = x })
+
+aAttachmentProcess :: Lens' Async (Maybe (Async.Async ()))
+aAttachmentProcess = lens _aAttachmentProcess (\as x -> as { _aAttachmentProcess = x })
+
+aAttachmentGeneration :: Lens' Async Generation
+aAttachmentGeneration = lens _aAttachmentGeneration (\as x -> as { _aAttachmentGeneration = x })
 
 -- | HaskelineWidgets needed for AppState initialisation
 data HaskelineWidgets = HaskelineWidgets

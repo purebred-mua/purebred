@@ -70,6 +70,7 @@ data PurebredEvent
   | FromHBWidget (HB.ToBrick Name)
   | FromHaskeline T.Text
   | HaskelineDied (Either SomeException  ())
+  | AttachmentProcessFinished Generation (Either Error ())
   | InputValidated (Maybe UserMessage) -- ^ Event used for real time validation
 
 instance HB.HasHaskelineEvent Name PurebredEvent where

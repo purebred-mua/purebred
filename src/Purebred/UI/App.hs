@@ -28,19 +28,21 @@ import Control.Lens (prism, assign, use, view)
 import Control.Monad (when)
 import Control.Concurrent.STM (TMVar, readTVarIO, writeTVar, newTVarIO, tryTakeTMVar, putTMVar, newEmptyTMVarIO)
 import Control.Monad.State (get, gets, execStateT)
+import Control.Monad.IO.Class (liftIO)
+import qualified Control.Concurrent.Async as Async
+import Data.Maybe (isJust)
 import qualified Data.Map as Map
 import qualified Data.Text.Lazy as T
 import Data.Time.Clock (UTCTime(..))
 import Data.Time.Calendar (fromGregorian)
 import Data.Proxy
 import qualified Data.Text
-import Control.Monad.IO.Class (liftIO)
 import System.Console.Haskeline (InputT, getInputLineWithInitial)
 import GHC.Conc (TVar, atomically)
 
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
-  , emptyWidget, showFirstCursor, vBox, vLimit
+  , emptyWidget, showFirstCursor, vBox, vLimit, txt, padAll
   )
 import Brick.BChan (BChan, writeBChan)
 import Brick.Focus (focusRing)
@@ -49,6 +51,7 @@ import qualified Brick.Widgets.Edit as E
 import qualified Brick.Widgets.List as L
 import qualified Brick.Widgets.FileBrowser as FB
 import qualified Brick.Main as M
+import Brick.Widgets.Dialog (dialog, renderDialog)
 import qualified Graphics.Vty.Input.Events as Vty
 
 import Purebred.Storage.Server
@@ -70,6 +73,7 @@ import Purebred.UI.ComposeEditor.Main (attachmentsEditor, drawHeaders, renderCon
 import Purebred.UI.Draw.Main (renderEditorWithLabel, renderHaskeline)
 import Purebred.UI.Widgets (statefulEditor)
 import qualified Brick.Haskeline as HB
+import Purebred.UI.Notifications (showError)
 
 -- * Synopsis
 --
@@ -92,7 +96,20 @@ import qualified Brick.Haskeline as HB
 -- the widget.
 --
 drawUI :: AppState -> [Widget Name]
-drawUI s = vBox . fmap (renderWidget s (focusedViewName s)) <$> visibleViewWidgets s
+drawUI s =
+  let layers = vBox . fmap (renderWidget s (focusedViewName s)) <$> visibleViewWidgets s
+      viewerDialog = dialog
+        (Just (txt "Attachment viewer"))
+        (Just (ButtonCloseAttachment, [("Close viewer", ButtonCloseAttachment, ())]))
+        60
+  in if isJust (view (asAsync . aAttachmentProcess) s)
+     then renderDialog viewerDialog
+       (padAll 1 (vBox
+         [ txt "An external attachment viewer is running."
+         , txt "Enter or Esc: close viewer and return to Purebred."
+         , txt "For terminal viewers, use Pipe to instead."
+         ])) : layers
+     else layers
 
 renderWidget :: AppState -> ViewName -> Name -> Widget Name
 renderWidget s _ ListOfThreads = renderListOfThreads s
@@ -169,7 +186,12 @@ appEvent
   -> EventM Name AppState ()
 appEvent (VtyEvent ev) = do
   s <- get
-  handleViewEvent (focusedViewName s) (focusedViewWidget s) ev
+  case view (asAsync . aAttachmentProcess) s of
+    Nothing -> handleViewEvent (focusedViewName s) (focusedViewWidget s) ev
+    Just worker -> when (ev `elem`
+      [Vty.EvKey Vty.KEnter [], Vty.EvKey Vty.KEsc []]) $ do
+        liftIO $ Async.cancel worker
+        assign (asAsync . aAttachmentProcess) Nothing
 appEvent appev@(AppEvent ev) =
   case ev of
     FromHBWidget tb ->
@@ -183,6 +205,12 @@ appEvent appev@(AppEvent ev) =
         _ -> pure ()
     FromHaskeline _ -> pure ()
     HaskelineDied _ -> M.halt
+    AttachmentProcessFinished gen result -> do
+      curGen <- use (asAsync . aAttachmentGeneration)
+      worker <- use (asAsync . aAttachmentProcess)
+      when (gen == curGen && isJust worker) $ do
+        assign (asAsync . aAttachmentProcess) Nothing
+        either showError pure result
     NotifyNumThreads n gen -> do
         curGen <- use (asThreadsView . miListOfThreadsGeneration)
         when (gen == curGen) $
@@ -259,7 +287,7 @@ initialState conf chan server sink widgets = do
     undostack = UndoStack [] []
     mailboxes = view (confComposeView . cvIdentities) conf
     epoch = UTCTime (fromGregorian 2018 07 18) 1
-    async = Async Nothing
+    async = Async Nothing Nothing firstGeneration
     s = AppState conf chan server sink mi mv (initialCompose mailboxes) Nothing viewsettings fb undostack epoch async
   execStateT (runSearch searchterms) s
 
@@ -270,7 +298,10 @@ theApp ::
 theApp s =
     App
     { appDraw = drawUI
-    , appChooseCursor = showFirstCursor
+    , appChooseCursor = \st locations ->
+        if isJust (view (asAsync . aAttachmentProcess) st)
+        then Nothing
+        else showFirstCursor st locations
     , appHandleEvent = appEvent
     , appStartEvent = pure ()
     , appAttrMap = const (view (asConfig . confTheme) s)

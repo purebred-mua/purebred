@@ -36,16 +36,16 @@ import Data.ByteString.Builder (toLazyByteString)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Reader (MonadIO, MonadReader)
+import Control.Monad.Reader (MonadIO, MonadReader, asks)
 import Control.Monad.State (MonadState)
 import System.Exit (die)
 
 import Control.Lens (_init, _last, at, preview, set, to, view)
 import System.Directory
-  ( getCurrentDirectory, listDirectory, removeDirectoryRecursive
+  ( copyFile, getCurrentDirectory, listDirectory, removeDirectoryRecursive
   , removeFile, doesPathExist, findExecutable
   )
-import System.Posix.Files (getFileStatus, isRegularFile)
+import System.Posix.Files (getFileStatus, isRegularFile, setFileMode)
 import System.Process.Typed
   (byteStringInput, proc, readProcess_, setStdin)
 import Test.Tasty (defaultMain)
@@ -104,6 +104,8 @@ main = do
       , testShowsMailEntities
       , testOpenCommandDoesNotKillPurebred
       , testOpenEntitiesSuccessfully
+      , testAttachmentViewerExits
+      , testMailcapViewerCanBeClosed
       , testPipeEntitiesSuccessfully
       , testEditingMailHeaders
       , testShowsInvalidCompositionInput
@@ -984,7 +986,8 @@ testPipeEntitiesSuccessfully = purebredTmuxSession "pipe entities successfully" 
 testOpenEntitiesSuccessfully :: PurebredTestCase
 testOpenEntitiesSuccessfully = purebredTmuxSession "open entities successfully" $
   \step -> do
-    setEnvVarInSession "LESS" ""
+    confdir <- asks (view envConfigDir)
+    viewer <- setUpAttachmentViewer confdir "trap '' TERM\nsleep 30"
     startApplication
 
     step "open thread"
@@ -995,7 +998,68 @@ testOpenEntitiesSuccessfully = purebredTmuxSession "open entities successfully" 
 
     step "open one entity"
     sendKeys "o" (Substring "Open With")
-    sendLine "less" (Regex "This is a test mail for purebred(.|[[:space:]])*purebred[[:alnum:]-]+ \\(END\\)")
+    sendLine viewer (Substring "Close viewer")
+
+    step "unbound keys are consumed by the dialog"
+    sendKeys "qqjj" (Substring "Close viewer")
+
+    step "close viewer and return to attachment list"
+    sendKeys "Escape" (Substring "text/plain") >>= put
+    assertConditionS (Not (Substring "Attachment viewer"))
+
+    step "mailer remains usable"
+    sendKeys "q" (Substring "This is a test mail for purebred")
+    sendKeys "v" (Substring "text/plain")
+
+testAttachmentViewerExits :: PurebredTestCase
+testAttachmentViewerExits = purebredTmuxSession "attachment viewer exits automatically" $
+  \step -> do
+    confdir <- asks (view envConfigDir)
+    let finished = confdir <> "/finished"
+    viewer <- setUpAttachmentViewer confdir $
+      "while [ ! -e \"" <> finished <> "\" ]; do sleep 0.05; done"
+    startApplication
+    sendKeys "Enter" (Substring "This is a test mail for purebred")
+    sendKeys "v" (Substring "text/plain")
+    sendKeys "o" (Substring "Open With")
+    sendLine viewer (Substring "Close viewer")
+
+    step "viewer exits without user cancelling"
+    liftIO $ writeFile finished ""
+    waitForCondition (Not (Substring "Attachment viewer")) defaultRetries defaultBackoff
+
+    step "focus returns to attachment list"
+    sendKeys "q" (Substring "This is a test mail for purebred")
+    sendKeys "v" (Substring "text/plain")
+
+testMailcapViewerCanBeClosed :: PurebredTestCase
+testMailcapViewerCanBeClosed = purebredTmuxSession "mailcap attachment viewer can be closed" $
+  \step -> do
+    confdir <- asks (view envConfigDir)
+    viewer <- setUpAttachmentViewer confdir "trap '' TERM\nsleep 30"
+    liftIO $ copyFile viewer (confdir <> "/xdg-open")
+    liftIO $ setFileMode (confdir <> "/xdg-open") 0o700
+    path <- liftIO $ Env.getEnv "PATH"
+    setEnvVarInSession "PATH" (confdir <> ":" <> path)
+    startApplication
+    sendKeys "Enter" (Substring "This is a test mail for purebred")
+    sendKeys "v" (Substring "text/plain")
+
+    step "open configured mailcap viewer"
+    sendKeys "Enter" (Substring "Close viewer")
+
+    step "close viewer with the dialog button"
+    sendKeys "Enter" (Substring "text/plain") >>= put
+    assertConditionS (Not (Substring "Attachment viewer"))
+
+setUpAttachmentViewer :: MonadIO m => FilePath -> String -> m FilePath
+setUpAttachmentViewer confdir script = do
+  let viewer = confdir <> "/viewer"
+  liftIO $ do
+    sh <- findExecutable "sh" >>= maybe (die "missing program: sh") pure
+    writeFile viewer ("#!" <> sh <> "\n" <> script <> "\n")
+    setFileMode viewer 0o700
+  pure viewer
 
 testOpenCommandDoesNotKillPurebred :: PurebredTestCase
 testOpenCommandDoesNotKillPurebred = purebredTmuxSession "open attachment does not kill purebred" $
