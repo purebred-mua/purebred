@@ -24,6 +24,7 @@ module Purebred.Undo
   , popApply
   , applyTagOps
   , applyTagOpsWithUndo
+  , applyThreadTagOpsWithUndo
   , runReverse
   , runForward
   ) where
@@ -34,8 +35,9 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Map as Map
 import Control.Monad.State (MonadState)
+import Control.Monad (unless)
 import Control.Monad.Reader (MonadIO)
-import Control.Monad.Except (ExceptT(..), runExceptT, MonadError)
+import Control.Monad.Except (runExceptT, MonadError)
 import Control.Lens (Lens', (&), set, each, view, use, modifying, assign, _2)
 
 import Purebred.Types
@@ -52,25 +54,25 @@ recordUndo u = do
   modifying (asUndoStack . usUndo) (take maxUndo . (u :))
   assign (asUndoStack . usRedo) []
 
--- | undo: per-mail, because each snapshot has its own prior tags
 runReverse :: (MonadIO m, MonadState AppState m) => Undoable -> m (Either Error ())
-runReverse (UndoMailTags _ before) = runExceptT $ do
-  traverse apply before >>= reconcileTags . concat
-  where
-    apply m = ExceptT (applyTagOps (Purebred.Storage.Tags.restoreOps m) [m])
+runReverse = restoreTags . undoBefore
 
 runForward :: (MonadIO m, MonadState AppState m) => Undoable -> m (Either Error ())
-runForward (UndoMailTags ops before) = runExceptT $
-  ExceptT (applyTagOps ops before) >>= reconcileTags
+runForward = restoreTags . undoAfter
 
-reconcileTags :: (MonadError Error m, MonadIO m, MonadState AppState m) => [NotmuchMail] -> m ()
+restoreTags :: (MonadIO m, MonadState AppState m) => [MailTagSnapshot] -> m (Either Error ())
+restoreTags mails = runExceptT $ do
+  server <- use storageServer
+  Purebred.Storage.Client.messageTagRestore mails server >>= reconcileTags
+
+reconcileTags :: (MonadError Error m, MonadIO m, MonadState AppState m) => [MailTagSnapshot] -> m ()
 reconcileTags updated = do
-  let byMailId = Map.fromList [ (view mailId m, view Purebred.Storage.Tags.tags m) | m <- updated ]
+  let byMailId = Map.fromList [ (snapshotMailId m, snapshotTags m) | m <- updated ]
       patchMail m = maybe m (\ts -> m & set Purebred.Storage.Tags.tags ts) (Map.lookup (view mailId m) byMailId)
   modifying (asThreadsView . miListOfMails . L.listElementsL . each . _2) patchMail
 
   server <- use storageServer
-  let tids = Set.toList . Set.fromList $ view mailThreadId <$> updated
+  let tids = Set.toList . Set.fromList $ snapshotThreadId <$> updated
   v <- Purebred.Storage.Client.getThreadsByIds tids server
   let byThreadId = Map.fromList [ (view thId t, t) | t <- toList v ]
       patchThread t = Map.findWithDefault t (view thId t) byThreadId
@@ -101,8 +103,8 @@ popApply src dst run verb = do
             assign asUserMessage (Just $ UserMessage StatusBar $ Info msg)
 
 describeUndoable :: Undoable -> T.Text
-describeUndoable (UndoMailTags _ mails) =
-  let amount = length mails
+describeUndoable u =
+  let amount = length (undoBefore u)
   in T.pack $ show amount <> " message(s)"
 
 -- | Apply given tag operations on all mails
@@ -128,7 +130,29 @@ applyTagOpsWithUndo ops mails = do
   result <- runExceptT (Purebred.Storage.Client.messageTagModify ops mails server)
   case result of
     Right newMails -> do
-      let undoop = UndoMailTags ops (toList mails)
-      recordUndo undoop
+      recordTagChanges (zip (map snapshot (toList mails)) (map snapshot (toList newMails)))
       pure (Right newMails)
     Left e -> pure (Left e)
+  where
+    snapshot m = MailTagSnapshot (view mailId m) (view mailThreadId m) (view mailTags m)
+
+applyThreadTagOpsWithUndo
+  :: (Traversable t, MonadIO m, MonadState AppState m)
+  => [TagOp]
+  -> t NotmuchThread
+  -> m (Either Error ())
+applyThreadTagOpsWithUndo ops threads = runExceptT $ do
+  server <- use storageServer
+  changes <- Purebred.Storage.Client.threadTagModify ops threads server
+  recordTagChanges (toList changes)
+
+recordTagChanges :: MonadState AppState m => [(MailTagSnapshot, MailTagSnapshot)] -> m ()
+recordTagChanges changes = do
+  let changed =
+        [ (before, after)
+        | (before, after) <- changes
+        , Set.fromList (snapshotTags before) /= Set.fromList (snapshotTags after)
+        ]
+  -- Force all conversions so lazy tails cannot retain full mail records.
+  length changed `seq` unless (null changed) $
+    recordUndo (UndoMailTags (map fst changed) (map snd changed))

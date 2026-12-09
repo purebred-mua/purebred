@@ -69,6 +69,7 @@ module Purebred.Types
   , TagOp(..)
 
     -- ** Undo Operations
+  , MailTagSnapshot(..)
   , Undoable(..)
   , UndoStack(..)
   , usUndo
@@ -896,8 +897,18 @@ thId = lens _thId (\m t -> m { _thId = t })
 data TagOp = RemoveTag Tag | AddTag Tag | ResetTags
   deriving (Eq, Show)
 
+data MailTagSnapshot = MailTagSnapshot
+  { snapshotMailId :: !B.ByteString
+  , snapshotThreadId :: !B.ByteString
+  , snapshotTags :: ![Tag]
+  }
+  deriving (Show)
+
 data Undoable
-  = UndoMailTags [TagOp] [NotmuchMail]
+  = UndoMailTags
+    { undoBefore :: [MailTagSnapshot]
+    , undoAfter :: [MailTagSnapshot]
+    }
   deriving (Show)
 
 data UndoStack = UndoStack

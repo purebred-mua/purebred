@@ -166,7 +166,8 @@ import System.Random (getStdRandom, uniform)
 import qualified Data.IMF.Text as AddressText
 import Data.MIME
 import qualified Purebred.Storage.Client
-import Purebred.Undo (applyTagOps, applyTagOpsWithUndo, popApply, runForward, runReverse)
+import Purebred.Undo
+  (applyTagOps, applyTagOpsWithUndo, applyThreadTagOpsWithUndo, popApply, runForward, runReverse)
 import Purebred.Storage.Mail
        ( parseMail, toQuotedMail, entityToDisplay, findAutoview
        , entityToBytes, toMIMEMessage, takeFileName, bodyToDisplay
@@ -1825,12 +1826,7 @@ manageThreadTags ::
   -> t NotmuchThread
   -> m ()
 manageThreadTags ops ts = do
-  server <- use storageServer
-  runExceptT
-    ( Purebred.Storage.Client.getThreadMessages ts server
-      >>= applyTagOpsWithUndo ops
-    )
-    >>= either showError (const $ pure ())
+  applyThreadTagOpsWithUndo ops ts >>= either showError pure
 
 keepOrDiscardDraft :: (MonadIO m, MonadState AppState m) => m ()
 keepOrDiscardDraft = do

@@ -24,10 +24,12 @@ module Purebred.Storage.Client
     getThreads
   , getThreadMessages
   , getThreadsByIds
+  , threadTagModify
   , countMessages
 
     -- ** Messages
   , messageTagModify
+  , messageTagRestore
   , mailFilepath
   , indexFilePath
   , unindexFilePath
@@ -42,13 +44,10 @@ import Control.Lens (firstOf, folded, view)
 import Control.Monad ((<=<), void, when)
 import Control.Monad.Except (ExceptT, MonadError, liftEither, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
-import qualified Data.Map as Map
-import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Function (on)
 import Data.Functor.Compose (Compose(..))
 import Data.Maybe (fromMaybe)
-import Data.List (nub, sort)
 import qualified Data.Set as S
 import qualified Data.Text as T
 import Data.Traversable (for)
@@ -61,7 +60,8 @@ import qualified Notmuch
 import Purebred.Storage.Server
 import Purebred.Storage.Tags (TagOp, tagItem, tags)
 import Purebred.System (tryIO)
-import Purebred.Types (NotmuchThread(..), NotmuchMail(..), decodeLenient, mailId, thId)
+import Purebred.Types
+  (NotmuchThread(..), NotmuchMail(..), MailTagSnapshot(..), decodeLenient, mailId, thId)
 import Purebred.Types.Error (Error(MessageNotFound, ThreadNotFound))
 import Purebred.Types.Items (Items, fromList)
 
@@ -121,12 +121,17 @@ messageTagModify
 messageTagModify ops msgs = runCommand $ \db ->
   for msgs $ \m -> do
     let m' = tagItem ops m
-    dbMsg <- getMessage db (view mailId m')
-    dbTags <- Notmuch.tags dbMsg
-    -- only act if tags actually changed from what's in the DB
-    when (S.fromList (view tags m') /= S.fromList dbTags) $
-      Notmuch.messageSetTags (view tags m') dbMsg
+    when (((/=) `on` (S.fromList . view tags)) m m') $
+      getMessage db (view mailId m')
+      >>= Notmuch.messageSetTags (view tags m')
     pure m'
+
+-- | Restore saved tags without comparing against the snapshot itself.
+messageTagRestore :: (Traversable t) => Call (t MailTagSnapshot) (t MailTagSnapshot)
+messageTagRestore msgs = runCommand $ \db ->
+  for msgs $ \m -> do
+    getMessage db (snapshotMailId m) >>= Notmuch.messageSetTags (snapshotTags m)
+    pure m
 
 -- | Returns the absolute path to the email. Typically used by the
 -- email parser.
@@ -180,16 +185,36 @@ getThreadMessages threads = runCommand $ \db -> do
   mails <- traverse (liftIO . messageToMail) msgs
   pure . V.fromList . toList $ mails
 
-  where
-  messageToMail m = do
-    tgs <- Notmuch.tags m
-    NotmuchMail
-      <$> (fixupWhitespace . decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "Subject" m)
-      <*> (decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "From" m)
-      <*> Notmuch.messageDate m
-      <*> pure tgs
-      <*> Notmuch.messageId m
-      <*> Notmuch.threadId m
+-- | Tag every message in the threads using its existing handle, returning
+-- the before and after snapshots.
+threadTagModify
+  :: (Traversable t)
+  => Call2 [TagOp] (t NotmuchThread) (V.Vector (MailTagSnapshot, MailTagSnapshot))
+threadTagModify ops threads = runCommand $ \db -> do
+  msgs <- Compose
+          <$> traverse (Notmuch.messages <=< getThread db . view thId) threads
+  changes <- for msgs $ \msg -> do
+    before <- liftIO $
+      MailTagSnapshot
+        <$> Notmuch.messageId msg
+        <*> Notmuch.threadId msg
+        <*> Notmuch.tags msg
+    let after = tagItem ops before
+    when (((/=) `on` (S.fromList . view tags)) before after) $
+      Notmuch.messageSetTags (view tags after) msg
+    pure (before, after)
+  pure . V.fromList . toList $ changes
+
+messageToMail :: Notmuch.Message a mode -> IO NotmuchMail
+messageToMail m = do
+  tgs <- Notmuch.tags m
+  NotmuchMail
+    <$> (fixupWhitespace . decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "Subject" m)
+    <*> (decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "From" m)
+    <*> Notmuch.messageDate m
+    <*> pure tgs
+    <*> Notmuch.messageId m
+    <*> Notmuch.threadId m
 
 -- | Retrieve thread by ID.  libnotmuch does not provide a direct
 -- way to query a thread.  Perform a general query and pop the

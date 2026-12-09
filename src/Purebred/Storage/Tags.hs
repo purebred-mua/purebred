@@ -36,7 +36,6 @@ module Purebred.Storage.Tags
   , tagItem
   , addTags
   , removeTags
-  , restoreOps
   ) where
 
 import Control.Applicative ((<|>), optional)
@@ -45,7 +44,7 @@ import Data.Attoparsec.ByteString.Char8
 import qualified Data.ByteString as B
 import Data.Functor (($>))
 import Data.List (union)
-import Control.Lens (Lens', over, set, view, _Left)
+import Control.Lens (Lens', lens, over, set, view, _Left)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 
@@ -104,9 +103,6 @@ applyTagOp ResetTags = setTags []
 class ManageTags a  where
     tags :: Lens' a [Tag]
 
-restoreOps :: (ManageTags a) => a -> [TagOp]
-restoreOps x = ResetTags : fmap AddTag (view tags x)
-
 setTags :: (ManageTags a) => [Tag] -> a -> a
 setTags = set tags
 
@@ -124,3 +120,6 @@ instance ManageTags NotmuchMail where
 
 instance ManageTags NotmuchThread where
   tags = thTags
+
+instance ManageTags MailTagSnapshot where
+  tags = lens snapshotTags (\s ts -> s { snapshotTags = ts })
