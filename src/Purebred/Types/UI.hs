@@ -68,6 +68,7 @@ data Name
   | ConfirmDialog
   | ButtonKeep
   | ButtonDiscard
+  | ButtonCloseAttachment
   | ListOfFiles
   | ListOfMails
   | ListOfThreads

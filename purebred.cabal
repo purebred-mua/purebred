@@ -134,6 +134,7 @@ library
                      , deepseq >= 1.4.2
                      , dyre >= 0.9.1
                      , lens
+                     , async
                      , brick >= 2.9 && < 2.10
                      , text-zipper
                      , vty >= 6
@@ -141,6 +142,8 @@ library
                      , notmuch >= 0.3.1 && < 0.4
                      , text
                      , typed-process >= 0.2.8.0
+                     , process >= 1.6.3
+                     , unix
                      , directory >= 1.2.5.0
                      , bytestring
                      , time >= 1.8
@@ -175,10 +178,15 @@ test-suite unit
   main-is:             Main.hs
   other-modules:       TestMail
                      , TestActions
+                     , TestProcess
                      , TestTagParser
                      , TestAddressBook
                      , LazyVector
   build-depends:       purebred
+                     , async
+                     , directory
+                     , mtl
+                     , temporary
                      , purebred-email
                      , tasty
                      , tasty-hunit

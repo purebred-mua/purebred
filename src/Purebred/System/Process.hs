@@ -18,6 +18,7 @@
 
 module Purebred.System.Process
   ( tryReadProcessStderr
+  , tryReadProcessStderrManaged
   , tryReadProcessStdout
   , handleExitCodeThrow
   , handleExitCodeTempfileContents
@@ -53,6 +54,8 @@ module Purebred.System.Process
 
 import GHC.Generics
 import Control.DeepSeq (NFData)
+import Control.Concurrent.STM (atomically)
+import Control.Exception (mask, onException)
 import Data.Bifunctor (bimap)
 import Data.Functor (($>))
 import Control.Monad.Catch (bracket, MonadMask)
@@ -60,6 +63,9 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Except (MonadError, throwError)
 import Control.Lens (Lens, Lens', _2, lens, over, view)
 import System.Process.Typed
+import qualified System.Process as Process
+import System.Posix.Signals (signalProcessGroup, sigKILL)
+import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.IO.Temp (emptyTempFile, emptySystemTempFile)
 import System.FilePath ((</>))
 import System.Directory (removeFile, createDirectoryIfMissing)
@@ -200,6 +206,26 @@ tryReadProcessStderr ::
   => ProcessConfig stdoutIgnored stderr stdin
   -> m (ExitCode, Tainted LB.ByteString)
 tryReadProcessStderr pc = over _2 taint <$> tryIO (readProcessStderr pc)
+
+-- | Run a viewer without terminal access. Cancelling the calling thread
+-- kills its process group, including children started by shell handlers.
+tryReadProcessStderrManaged
+  :: (MonadError Error m, MonadIO m)
+  => ProcessConfig () () ()
+  -> m (ExitCode, Tainted LB.ByteString)
+tryReadProcessStderrManaged pc = over _2 taint <$> tryIO
+  (mask $ \restore -> withProcessTerm config $ \p -> do
+    pid <- Process.getPid (unsafeProcessHandle p)
+    let killGroup = mapM_ (\pgid ->
+          catchIOError (signalProcessGroup sigKILL pgid) $ \e ->
+            if isDoesNotExistError e then pure () else ioError e) pid
+    restore (atomically ((,) <$> waitExitCodeSTM p <*> getStderr p))
+      `onException` killGroup)
+  where
+    config = setNewSession True
+      $ setStdin nullStream
+      $ setStdout nullStream
+      $ setStderr byteStringOutput pc
 
 tryReadProcessStdout ::
      (MonadError Error m, MonadIO m)
