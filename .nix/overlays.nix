@@ -46,6 +46,7 @@ let
     in self.haskellPackages.shellFor {
       withHoogle = true;
       packages = hp: [ hp.purebred ] ++ (if with-icu then [hp.purebred-icu] else []);
+      buildInputs = [ self.talloc ];
       nativeBuildInputs = self.haskellPackages.purebred.env.nativeBuildInputs ++ nativeBuildTools;
     };
   };

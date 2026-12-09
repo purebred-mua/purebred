@@ -64,6 +64,7 @@ nextGeneration (Generation n) = Generation (succ n)
 data PurebredEvent
   = NotifyNumThreads Int Generation
   | NotifyNewMailArrived Int
+  | AttachmentProcessFinished Generation (Either Error ())
   | InputValidated (Maybe UserMessage) -- ^ Event used for real time validation
 
 data MessageSeverity
