@@ -18,6 +18,7 @@
   let
     pkgs = import nixpkgs { inherit system; overlays = [ self.overlays.default ]; };
   in rec {
+    legacyPackages = pkgs;
     packages = {
       default = self.packages.${system}.purebred-with-packages-icu;
       purebred-with-packages = pkgs.purebred-with-packages;

@@ -21,6 +21,7 @@ import qualified TestMail
 import qualified TestActions
 import qualified TestTagParser
 import qualified TestAddressBook
+import qualified TestHaskeline
 
 main :: IO ()
 main = defaultMain $ testGroup "unit tests"
@@ -28,5 +29,6 @@ main = defaultMain $ testGroup "unit tests"
   , TestTagParser.tests
   , TestActions.tests
   , TestAddressBook.addressbookTests
+  , TestHaskeline.tests
   , LazyVector.tests
   ]

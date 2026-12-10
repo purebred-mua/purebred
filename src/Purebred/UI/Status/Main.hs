@@ -31,12 +31,13 @@ import Brick.Widgets.Center (hCenter)
 import qualified Brick.Widgets.List  as L
 import qualified Brick.Widgets.Edit  as E
 import qualified Brick.Widgets.FileBrowser as FB
+import qualified Brick.Haskeline as HB
 import Control.Monad.Except (runExceptT)
 import Control.Monad (void)
 import Control.Lens
 import Control.Concurrent (forkIO, threadDelay)
 import Data.Text (Text)
-import Data.Text.Zipper (cursorPosition)
+import Data.Text.Zipper (cursorPosition, currentLine)
 
 import Purebred.Storage.Client (Server, countMessages)
 import Purebred.Types
@@ -75,7 +76,7 @@ statusbar s =
         Just m -> renderUserMessage m
         Nothing ->
             case focusedViewWidget s of
-                SearchThreadsEditor -> renderStatusbar (view (asThreadsView . miSearchThreadsEditor . editEditorL) s) s
+                SearchThreadsEditor -> renderStatusbar (view (asThreadsView . miSearchThreadsEditor) s) s
                 ManageMailTagsEditor -> renderStatusbar (view (asThreadsView . miMailTagsEditor) s) s
                 ManageThreadTagsEditor -> renderStatusbar (view (asThreadsView . miThreadTagsEditor) s) s
                 MailAttachmentOpenWithEditor -> renderStatusbar (view (asMailView . mvOpenCommand) s) s
@@ -101,6 +102,9 @@ instance WithContext (ListWithLength t e) where
 
 instance WithContext (E.Editor Text Name) where
   renderContext _ = str . show . cursorPosition . view E.editContentsL
+
+instance WithContext (HB.Widget Name PurebredEvent) where
+  renderContext _ = str . show . HB.cursorPosition
 
 instance WithContext (FB.FileBrowser Name) where
   renderContext _ _ = emptyWidget
