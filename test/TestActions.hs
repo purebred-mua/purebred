@@ -25,10 +25,23 @@ import qualified Data.Vector as Vector
 
 import Purebred.Types
 import Purebred.UI.Views (swapWidget)
+import Purebred.UI.Widgets (ellipsize)
 
 
 tests :: TestTree
-tests = testGroup "action tests" [testSwapBottom]
+tests = testGroup "action tests" [testSwapBottom, testEllipsize]
+
+testEllipsize :: TestTree
+testEllipsize = testGroup "sender truncation"
+  [ testCase "short sender" $ ellipsize 20 "Alice" @?= "Alice"
+  , testCase "exact width" $ ellipsize 5 "Alice" @?= "Alice"
+  , testCase "long sender" $ ellipsize 10 "longsender@example.test" @?= "longsende…"
+  , testCase "no space" $ ellipsize 0 "Alice" @?= ""
+  , testCase "negative width" $ ellipsize (-1) "Alice" @?= ""
+  , testCase "one column" $ ellipsize 1 "Alice" @?= "…"
+  , testCase "wide characters" $ ellipsize 6 "界界界界" @?= "界界…"
+  , testCase "combining characters" $ ellipsize 3 "e\x0301\&cole" @?= "e\x0301\&c…"
+  ]
 
 testSwapBottom :: TestTree
 testSwapBottom = testCase "swaps last visible widget" $ swapWidget ListOfThreads ManageThreadTagsEditor tiles @?= expected

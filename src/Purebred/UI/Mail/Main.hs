@@ -45,11 +45,7 @@ import Purebred.UI.Attr
 import Purebred.UI.Draw.Main (attachmentsHeader)
 import Purebred.UI.Views (focusedViewWidget)
 
--- | Instead of using the entire rendering area to show the email, we still show
--- the index in context above the mail.
---
--- Implementation detail: Currently we're creating the sub list of mails we show
--- for each key press. This might have to change in the future.
+-- | Render the selected message in the full-screen reader.
 renderMailView :: AppState -> Widget Name
 renderMailView s = viewport ScrollingMailView Vertical (mailView s (view (asMailView . mvMail) s))
 

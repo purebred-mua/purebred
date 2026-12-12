@@ -23,9 +23,32 @@ email. It uses the notmuch database for finding and managing email.
 
 == UI
 
+=== Browsing and reading messages
+
+The index shows individual messages grouped into reply trees. Replies are
+indented beneath their parents; there is no separate per-thread message list.
+Searches show matching threads with all their messages for context.
+Unicode branches and arrows show reply nesting. The sender column uses
+display names where available, with long senders shortened using an ellipsis
+to fit at most 20 terminal columns (and less on narrow screens).
+Tags are right-aligned at the end of each row, separated from the subject
+by at least two spaces. Tag space is reserved before the date, sender and
+subject are rendered, allowing longer tag lists to extend leftward.
+Tags have no separate width cap; the other fields use the remaining space.
+
+Press kbd:[Enter] to read the selected message full-screen, and kbd:[q] or
+kbd:[Esc] to return to the same index position. In the reader, kbd:[j] and
+kbd:[k] (or the arrow keys) move between messages in index order, including
+across thread boundaries. kbd:[J] and kbd:[K] jump between threads.
+
+Marks are shared between the index and reader. Press kbd:[*] to mark or
+unmark a message and advance. Label changes affect marked messages, or
+only the selected message if none are marked. Reading a message marks
+only that message as read.
+
 === How do I change labels?
 
-Labels a.k.a. tags on mails and threads are changed by using a special syntax.
+Labels a.k.a. tags on messages are changed by using a special syntax.
 
 |===
 |Syntax | Operation
@@ -34,10 +57,10 @@ Labels a.k.a. tags on mails and threads are changed by using a special syntax.
 |Remove all tags
 
 |+tag
-|Add `tag` to thread or mail
+|Add `tag` to selected or marked messages
 
 |-tag
-|Remove `tag` to thread or mail
+|Remove `tag` from selected or marked messages
 |===
 
 Thus for example, removing all existing tags, and archiving a mail you
@@ -68,6 +91,10 @@ include::{sourcedir}/purebred.hs[lines=61..69]
 A Purebred view consists of many widgets (e.g. a list, a status bar
 and an input field). A widget can receive focus and input. Views and
 widgets have unique identifiers in Purebred.
+
+For configuration, the unified message index retains the identifiers
+`'Threads` and `'ListOfThreads`. The reader uses `'ViewMail` and
+`'ScrollingMailView`.
 
 Purebred shows the view name and the widget name in the lower right
 hand side of the status bar.

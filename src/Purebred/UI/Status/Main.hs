@@ -111,6 +111,7 @@ renderStatusbar w s = withAttr statusbarAttr $ hBox
   , renderContext s w
   , padLeftRight 1 (str "[")
   , renderNewMailIndicator s
+  , renderMarkedIndicator s
   , renderMatches s
   , padLeft (Pad 1) (str "]")
   , fillLine
@@ -119,6 +120,14 @@ renderStatusbar w s = withAttr statusbarAttr $ hBox
       <> titleize (focusedViewWidget s) <> " "
       )
   ]
+
+renderMarkedIndicator :: AppState -> Widget n
+renderMarkedIndicator s =
+  let marked = length $ toListOf
+        (asThreadsView . miListOfThreads . L.listElementsL . folded . _1 . filtered id) s
+  in if marked == 0
+    then emptyWidget
+    else padRight (Pad 1) (str $ "Marked: " <> show marked)
 
 renderMatches :: AppState -> Widget n
 renderMatches s =

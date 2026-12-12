@@ -57,6 +57,10 @@ module Purebred.Types
   , mailDate
   , mailTags
   , mailId
+  , mailThreadPath
+  , ThreadMail(..)
+  , threadMailThread
+  , threadMailMail
   , NotmuchThread(..)
   , thSubject
   , thAuthors
@@ -227,7 +231,6 @@ import qualified Data.Text.Lazy as LT
 import qualified Graphics.Vty.Input.Events as Vty
 import Data.Time (UTCTime)
 import qualified Data.CaseInsensitive as CI
-import qualified Data.Vector as V
 
 import Notmuch (Tag)
 import Data.MIME
@@ -269,12 +272,11 @@ listLength :: Lens' (ListWithLength t a) (Maybe Int)
 listLength f (ListWithLength a b) = (\b' -> ListWithLength a b') <$> f b
 
 
--- | A view showing a list of threads.
+-- | A message index grouped into reply trees.
 -- This is the default view of the Purebred on startup.
 --
 data ThreadsView = ThreadsView
-    { _miListOfMails  :: ListWithLength V.Vector (Toggleable NotmuchMail)
-    , _miListOfThreads :: ListWithLength Items (Toggleable NotmuchThread)
+    { _miListOfThreads :: ListWithLength Items (Toggleable ThreadMail)
     , _miListOfThreadsGeneration :: Generation
     , _miSearchThreadsEditor :: StatefulEditor T.Text Name
     , _miMailTagsEditor :: E.Editor T.Text Name
@@ -282,16 +284,18 @@ data ThreadsView = ThreadsView
     , _miNewMail :: Int
     }
 
-miMails :: Lens' ThreadsView (ListWithLength V.Vector (Toggleable NotmuchMail))
-miMails = lens _miListOfMails (\m v -> m { _miListOfMails = v })
+-- | Alias for the unified message index.
+miMails :: Lens' ThreadsView (ListWithLength Items (Toggleable ThreadMail))
+miMails = miThreads
 
-miThreads :: Lens' ThreadsView (ListWithLength Items (Toggleable NotmuchThread))
+miThreads :: Lens' ThreadsView (ListWithLength Items (Toggleable ThreadMail))
 miThreads = lens _miListOfThreads (\m v -> m { _miListOfThreads = v})
 
-miListOfMails :: Lens' ThreadsView (L.GenericList Name V.Vector (Toggleable NotmuchMail))
-miListOfMails = miMails . listList
+-- | Alias for the unified message index.
+miListOfMails :: Lens' ThreadsView (L.GenericList Name Items (Toggleable ThreadMail))
+miListOfMails = miListOfThreads
 
-miListOfThreads :: Lens' ThreadsView (L.GenericList Name Items (Toggleable NotmuchThread))
+miListOfThreads :: Lens' ThreadsView (L.GenericList Name Items (Toggleable ThreadMail))
 miListOfThreads = miThreads . listList
 
 miListOfThreadsGeneration :: Lens' ThreadsView Generation
@@ -602,6 +606,8 @@ data MailViewSettings = MailViewSettings
     }
     deriving (Generic, NFData)
 
+-- | Height of 'ListOfMails' when explicitly included in a custom reader layout.
+-- The default reader is full-screen and does not display an index.
 mvIndexRows :: Lens' MailViewSettings Int
 mvIndexRows = lens _mvIndexRows (\mv x -> mv { _mvIndexRows = x })
 
@@ -771,6 +777,7 @@ data NotmuchMail = NotmuchMail
     , _mailDate :: UTCTime
     , _mailTags :: [Tag]
     , _mailId :: B.ByteString
+    , _mailThreadPath :: [ReplyPosition]
     } deriving (Show, Eq)
 
 mailSubject :: Lens' NotmuchMail T.Text
@@ -787,6 +794,22 @@ mailTags = lens _mailTags (\m t -> m { _mailTags = t })
 
 mailId :: Lens' NotmuchMail B.ByteString
 mailId = lens _mailId (\m i -> m { _mailId = i })
+
+-- | Each level records the branch's position among its parent's replies.
+-- Top-level messages have an empty path.
+mailThreadPath :: Lens' NotmuchMail [ReplyPosition]
+mailThreadPath = lens _mailThreadPath (\m p -> m { _mailThreadPath = p })
+
+data ThreadMail = ThreadMail
+  { _threadMailThread :: NotmuchThread
+  , _threadMailMail :: NotmuchMail
+  } deriving (Show, Eq)
+
+threadMailThread :: Lens' ThreadMail NotmuchThread
+threadMailThread = lens _threadMailThread (\m t -> m { _threadMailThread = t })
+
+threadMailMail :: Lens' ThreadMail NotmuchMail
+threadMailMail = lens _threadMailMail (\m a -> m { _threadMailMail = a })
 
 -- | A thread of mails from the notmuch database represented in Purebred.
 data NotmuchThread = NotmuchThread

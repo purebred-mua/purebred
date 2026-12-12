@@ -207,7 +207,6 @@ initialState conf chan server sink = do
     searchterms = view (confNotmuch . nmSearch) conf
     mi =
         ThreadsView
-            (ListWithLength (L.list ListOfMails mempty 1) (Just 0))
             (ListWithLength (L.list ListOfThreads mempty 1) (Just 0))
             firstGeneration
             (statefulEditor $ E.editorText SearchThreadsEditor Nothing searchterms)

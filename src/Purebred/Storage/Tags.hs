@@ -124,3 +124,6 @@ instance ManageTags NotmuchMail where
 
 instance ManageTags NotmuchThread where
   tags = thTags
+
+instance ManageTags ThreadMail where
+  tags = threadMailMail . mailTags

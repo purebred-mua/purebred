@@ -34,9 +34,9 @@ class Titleize a where
   titleize :: a -> Text
 
 instance Titleize Name where
-  titleize ListOfMails = "List of Mails"
-  titleize ListOfThreads = "List of Threads"
-  titleize ManageThreadTagsEditor = "Edit Labels of Threads"
+  titleize ListOfMails = "Messages"
+  titleize ListOfThreads = "Messages"
+  titleize ManageThreadTagsEditor = "Edit Labels of Messages"
   titleize ManageMailTagsEditor = "Edit Labels of Mails"
   titleize SearchThreadsEditor = "Search Editor"
   titleize ScrollingMailView = "Mail Viewer"
@@ -51,6 +51,7 @@ instance Titleize Name where
   titleize m = pack $ show m
 
 instance Titleize ViewName where
+  titleize Threads = "Index"
   titleize a = pack $ show a
 
 safeLast :: [a] -> Maybe a

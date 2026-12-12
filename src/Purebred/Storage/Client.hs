@@ -38,18 +38,16 @@ module Purebred.Storage.Client
 import Control.Concurrent (ThreadId, forkIO)
 import Control.Concurrent.STM (atomically , newEmptyTMVarIO, readTMVar)
 import Control.Lens (firstOf, folded, view)
-import Control.Monad ((<=<), void, when)
+import Control.Monad (void, when)
 import Control.Monad.Except (ExceptT, MonadError, liftEither, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Foldable (toList)
 import Data.Function (on)
-import Data.Functor.Compose (Compose(..))
 import Data.Maybe (fromMaybe)
 import Data.List (nub, sort)
 import qualified Data.Text as T
 import Data.Traversable (for)
 import qualified System.Directory
-import System.IO.Unsafe (unsafeInterleaveIO)
 
 import qualified Data.Vector as V
 import qualified Notmuch
@@ -57,7 +55,7 @@ import qualified Notmuch
 import Purebred.Storage.Server
 import Purebred.Storage.Tags (TagOp, tagItem, tags)
 import Purebred.System (tryIO)
-import Purebred.Types (NotmuchThread(..), NotmuchMail(..), decodeLenient, mailId, thId)
+import Purebred.Types (NotmuchThread(..), NotmuchMail(..), ThreadMail(..), ReplyPosition(..), decodeLenient, mailId, thId)
 import Purebred.Types.Error (Error(MessageNotFound, ThreadNotFound))
 import Purebred.Types.Items (Items, fromList)
 
@@ -136,16 +134,15 @@ countMessages expr = runCommand $ \db ->
   Notmuch.query db (Notmuch.Bare $ T.unpack expr)
   >>= Notmuch.queryCountMessages
 
--- | Creates a vector of threads from a free-form search term
+-- | Expand matching threads into message rows, keeping each reply tree together.
 --
-getThreads :: Call T.Text (Items NotmuchThread)
-getThreads expr = runCommand $ \db ->
-  Notmuch.query db (Notmuch.Bare $ T.unpack expr)
-    >>= Notmuch.threads
-    -- note: we use lazyTraverse and "chunked" construction, but
-    -- whether it will actually be lazy depends on the variant of
-    -- 'Items' in use.  For a Vector, it is strict and non-chunked.
-    >>= liftIO . fmap (fromList 128) . lazyTraverse threadToThread
+getThreads :: Call T.Text (Items ThreadMail)
+getThreads expr = runCommand $ \db -> do
+  threads <- Notmuch.query db (Notmuch.Bare $ T.unpack expr) >>= Notmuch.threads
+  rows <- for threads $ \thread -> do
+    summary <- liftIO $ threadToThread thread
+    fmap (ThreadMail summary) <$> threadMessages thread
+  pure . fromList 128 . concat $ rows
   where
   threadToThread :: Notmuch.Thread a -> IO NotmuchThread
   threadToThread m = do
@@ -159,14 +156,14 @@ getThreads expr = runCommand $ \db ->
       <*> Notmuch.threadTotalMessages m
       <*> Notmuch.threadId m
 
--- | Returns a vector of *all* messages belonging to a collection of threads
+-- | Returns all messages in depth-first reply order, with paths for rendering.
 --
 getThreadMessages :: (Traversable t) => Call (t NotmuchThread) (V.Vector NotmuchMail)
 getThreadMessages threads = runCommand $ \db -> do
-  msgs <- Compose  -- 'collapse' nested 't ([] a)'
-          <$> traverse (Notmuch.messages <=< getThread db . view thId) threads
-  mails <- traverse (liftIO . messageToMail) msgs
-  pure . V.fromList . toList $ mails
+  mails <- for threads $ \t -> do
+    thread <- getThread db (view thId t)
+    threadMessages thread
+  pure . V.fromList . concat . toList $ mails
 
   where
   -- Retrieve thread by ID.  libnotmuch does not provide a direct
@@ -177,7 +174,23 @@ getThreadMessages threads = runCommand $ \db -> do
     t <- Notmuch.query db (Notmuch.Thread tid) >>= Notmuch.threads
     maybe (throwError (ThreadNotFound tid)) pure (firstOf folded t)
 
-  messageToMail m = do
+threadMessages :: Notmuch.Thread Notmuch.RW -> ExceptT Error IO [NotmuchMail]
+threadMessages thread = do
+  roots <- Notmuch.threadToplevelMessages thread
+  concat <$> traverse (messageToMails []) roots
+  where
+  messageToMails path m = do
+    mail <- liftIO $ messageToMail path m
+    replies <- Notmuch.messages m >>= repliesToMails path
+    pure (mail : replies)
+
+  repliesToMails _ [] = pure []
+  repliesToMails path (m:ms) =
+    (++) <$> messageToMails (path <> [position]) m <*> repliesToMails path ms
+    where
+      position = if null ms then LastReply else MoreReplies
+
+  messageToMail path m = do
     tgs <- Notmuch.tags m
     NotmuchMail
       <$> (fixupWhitespace . decodeLenient . fromMaybe "" <$> Notmuch.messageHeader "Subject" m)
@@ -185,6 +198,7 @@ getThreadMessages threads = runCommand $ \db -> do
       <*> Notmuch.messageDate m
       <*> pure tgs
       <*> Notmuch.messageId m
+      <*> pure path
 
 indexFilePath :: Call2 FilePath [Notmuch.Tag] ()
 indexFilePath path tags_ = runCommand $ \db ->
@@ -197,10 +211,6 @@ unindexFilePath path = runCommand $ \db ->
 ---
 --- Helper functions
 ---
-
-lazyTraverse :: (a -> IO b) -> [a] -> IO [b]
-lazyTraverse f =
-  foldr (\x ys -> (:) <$> f x <*> unsafeInterleaveIO ys) (pure [])
 
 fixupWhitespace :: T.Text -> T.Text
 fixupWhitespace = T.map f . T.filter (/= '\n')

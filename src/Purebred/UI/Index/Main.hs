@@ -23,15 +23,20 @@ module Purebred.UI.Index.Main (
 
 import Control.Lens.Getter (view)
 import qualified Data.Map as M
-import Data.Maybe (mapMaybe)
+import Data.List (intersperse)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Time.Clock
        (UTCTime(..), NominalDiffTime, nominalDay, diffUTCTime)
 import Data.Time.Format (formatTime, defaultTimeLocale)
 import qualified Data.Text as T
+import Data.Attoparsec.Text (parseOnly, endOfInput)
+import qualified Data.IMF.Text as AddressText
+import Data.MIME (Mailbox(..))
 
 import Brick
-  ( AttrName, Location(..), Padding(..), Widget
-  , (<+>), attrName, emptyWidget, hBox, hLimitPercent
+  ( AttrName, Location(..), Padding(..), Widget(..), Size(..)
+  , attrName, hBox, hLimit, textWidth
+  , availWidth, getContext, padRight
   , padLeft, putCursor, txt, vLimit, withAttr
   )
 import qualified Brick.Widgets.List as L
@@ -43,14 +48,14 @@ import Purebred.Types
 import Purebred.UI.Attr
   ( listAttr, listStateNewmailAttr, listStateSelectedAttr
   , listStateToggledAttr, mailAuthorsAttr, mailTagAttr )
-import Purebred.UI.Draw.Main (fillLine)
 import Purebred.UI.Views (focusedViewWidget)
+import Purebred.UI.Widgets (renderTree, ellipsize)
 
 renderListOfThreads :: AppState -> Widget Name
 renderListOfThreads s = L.renderList (listDrawThread s (ListOfThreads == focusedViewWidget s)) True $ view (asThreadsView . miListOfThreads) s
 
 renderListOfMails :: AppState -> Widget Name
-renderListOfMails s = L.renderList (listDrawMail s) True $ view (asThreadsView . miListOfMails) s
+renderListOfMails = renderListOfThreads
 
 notmuchConfig :: AppState -> NotmuchSettings
 notmuchConfig = view (asConfig . confNotmuch)
@@ -72,40 +77,29 @@ tagsAttr a s = makeListStateAttr mailTagAttr (isNewMail a s)
 
 listDrawMail :: AppState -> Bool -> Toggleable NotmuchMail -> Widget Name
 listDrawMail s sel (toggled, a) =
-    let widget = hBox
-          -- NOTE: I believe that inserting a `str " "` is more efficient than
-          -- `padLeft/Right (Pad 1)`.  This hypothesis should be tested.
-          [ txt $ formatDate (view mailDate a) (view asLocalTime s)
-          , padLeft (Pad 1)
-              $ hLimitPercent 25
-              $ renderAuthors (authorsAttr a s sel toggled) (view mailFrom a)
-          , renderTagsWidget'
-              (tagsAttr a s sel toggled) (view mailTags a)
-              (view nmNewTag (notmuchConfig s)) tagReplacements
-          , padLeft (Pad 1) $ txt (view mailSubject a)
-          , fillLine
-          ]
+    let widget = Widget Greedy Fixed $ do
+          width <- availWidth <$> getContext
+          let senderWidth = min 20 $ max 0 $ (width - textWidth date - 1) `div` 4
+          render $ hBox
+            [ padRight Max $ hBox
+                [ txt date
+                , padLeft (Pad 1) $ hLimit senderWidth $
+                    renderAuthors (authorsAttr a s sel toggled) (view mailFrom a)
+                , padLeft (Pad 1) $
+                    renderTree (view mailThreadPath a) $ txt (view mailSubject a)
+                ]
+            , padLeft (Pad 2) $ renderTagsWidget'
+                (tagsAttr a s sel toggled) (view mailTags a)
+                (view nmNewTag (notmuchConfig s)) tagReplacements
+            ]
+        date = formatDate (view mailDate a) (view asLocalTime s)
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
     in withAttr (renderListAttr a s sel toggled) widget
 
-listDrawThread :: AppState -> Bool -> Bool -> Toggleable NotmuchThread -> Widget Name
-listDrawThread s foc sel (toggled, a) =
-    let widget = hBox
-          [ txt $ formatDate (view thDate a) (view asLocalTime s)
-          , padLeft (Pad 1)
-              $ hLimitPercent 25
-              $ renderAuthors (authorsAttr a s sel toggled) (T.unwords $ view thAuthors a)
-                <+> padLeft (Pad 1) (txt $ T.pack $ "(" <> show (view thReplies a) <> ")")
-          , renderTagsWidget'
-              (tagsAttr a s sel toggled) (view thTags a)
-              (view nmNewTag (notmuchConfig s)) tagReplacements
-          , padLeft (Pad 1) $ txt (view thSubject a)
-          , fillLine
-          ]
-        tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
-    in withAttr (renderListAttr a s sel toggled)
-       . (if sel && foc then putCursor ListOfMails (Location (0, 0)) else id) $
-       widget
+listDrawThread :: AppState -> Bool -> Bool -> Toggleable ThreadMail -> Widget Name
+listDrawThread s foc sel (toggled, entry) =
+  (if sel && foc then putCursor ListOfThreads (Location (0, 0)) else id) $
+    listDrawMail s sel (toggled, view threadMailMail entry)
 
 -- | Creates a widget attribute based on list item states: whether the
 -- list item is new, currently selected (a.k.a focused) or
@@ -141,8 +135,17 @@ formatDate mail now =
    in T.pack $ formatTime defaultTimeLocale format (utctDay mail)
 
 renderAuthors :: AttrName -> T.Text -> Widget Name
-renderAuthors attr authors =
-    withAttr attr $ txt authors <+> fillLine
+renderAuthors attr authors = Widget Greedy Fixed $ do
+  width <- availWidth <$> getContext
+  render $ withAttr attr $ padRight Max $ txt $ ellipsize width sender
+  where
+    singleLine = T.unwords . T.words
+    sender = singleLine $ case parseOnly (AddressText.mailboxList <* endOfInput) authors of
+      Right mailboxes -> T.intercalate ", "
+        [ fromMaybe (AddressText.renderMailboxes [mailbox]) name
+        | mailbox@(Mailbox name _) <- mailboxes
+        ]
+      Left _ -> authors
 
 renderTagsWidget' :: AttrName -> [Tag] -> Tag -> M.Map T.Text T.Text -> Widget Name
 renderTagsWidget' baseattr tgs ignored replacements =
@@ -152,12 +155,11 @@ renderTagsWidget' baseattr tgs ignored replacements =
         in maybe (Right decoded) Left (M.lookup decoded replacements)
       lr = discrim <$> filter (/= ignored) tgs
       replaced = case mapMaybe (either Just (const Nothing)) lr of
-        [] -> emptyWidget
-        l -> pad $ txt $ T.concat l
+        [] -> []
+        l -> [txt $ T.concat l]
       ordinaries = mapMaybe (either (const Nothing) Just) lr
-      pad = padLeft (Pad 1)
-      renderOrdinary tag = pad $ withAttr (toAttrName baseattr tag) $ txt tag
-    in vLimit 1 $ hBox $ replaced : fmap renderOrdinary ordinaries
+      renderOrdinary tag = withAttr (toAttrName baseattr tag) $ txt tag
+    in vLimit 1 $ hBox $ intersperse (txt " ") $ replaced <> fmap renderOrdinary ordinaries
 
 toAttrName :: AttrName -> T.Text -> AttrName
 toAttrName baseattr = (baseattr <>) . attrName . T.unpack

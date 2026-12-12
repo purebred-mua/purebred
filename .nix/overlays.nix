@@ -37,6 +37,7 @@ let
         haskell-language-server
         ormolu
         hie-bios
+        self.talloc
         self.notmuch
         self.tmux
         self.gnumake

@@ -28,10 +28,38 @@ module Purebred.UI.Widgets
   , editEditorL
   , saveEditorState
   , revertEditorState
+  , renderTree
+  , ellipsize
   ) where
 
 import Control.Lens (Lens', lens)
 import Brick.Widgets.Edit (Editor)
+import Brick.Types (Widget)
+import Brick.Widgets.Core ((<+>), str, textWidth)
+import qualified Data.Text as T
+import Purebred.Types.UI (ReplyPosition(..))
+
+-- | Draw a row's reply ancestry, retaining vertical lines for later siblings.
+-- Each path element records the branch's position among its siblings.
+renderTree :: [ReplyPosition] -> Widget n -> Widget n
+renderTree [] widget = widget
+renderTree [LastReply] widget = str "└─> " <+> widget
+renderTree [MoreReplies] widget = str "├─> " <+> widget
+renderTree (LastReply:rest) widget = str "    " <+> renderTree rest widget
+renderTree (MoreReplies:rest) widget = str "│   " <+> renderTree rest widget
+
+-- | Truncate to terminal columns rather than Unicode code points.
+ellipsize :: Int -> T.Text -> T.Text
+ellipsize width text
+  | width <= 0 = T.empty
+  | textWidth text <= width = text
+  | otherwise = T.pack (takeColumns (width - 1) (T.unpack text)) <> T.singleton '…'
+  where
+    takeColumns _ [] = []
+    takeColumns remaining (c:cs)
+      | size <= remaining = c : takeColumns (remaining - size) cs
+      | otherwise = []
+      where size = textWidth [c]
 
 data StatefulEditor t n =
   StatefulEditor

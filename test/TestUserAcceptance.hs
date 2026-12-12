@@ -38,6 +38,7 @@ import Control.Monad (filterM, void, when)
 import Data.Maybe (fromMaybe, isJust)
 import Data.List (intercalate, isInfixOf, sort, sortBy)
 import qualified Data.ByteString.Char8 as B
+import qualified Data.ByteString.Lazy as LB
 import Data.ByteString.Builder (toLazyByteString)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
@@ -87,6 +88,7 @@ main = do
 
     tests =
       [ testUserViewsMailSuccessfully
+      , testShowsReplyNesting
       , testUserCanManipulateNMQuery
       , testUserCanSwitchBackToIndex
       , testUserCanAbortMailComposition
@@ -199,7 +201,7 @@ testSearchRelated = purebredTmuxSession "searches related" $
     startApplication
 
     capture >>= put
-    assertSubstringS "Item 1 of 5"
+    assertSubstringS "Item 1 of 6"
     assertRegexS (buildAnsiRegex ["37"] ["43"] [] <> "Aug'17 frase@host.exa")
 
     step "search related"
@@ -231,7 +233,7 @@ testAbortsCompositionIfEditorExits = purebredTmuxSession "aborts composition if 
 
     -- check reply
     step "Navigate second mail"
-    sendKeys "Down" (Substring "Item 2 of 5")
+    sendKeys "Down" (Substring "Item 2 of 6")
 
     step "View mail"
     sendKeys "Enter" (Substring "HOLY PUREBRED")
@@ -247,7 +249,7 @@ testAbortsCompositionIfEditorExits = purebredTmuxSession "aborts composition if 
     sendKeys "Enter" (Substring "Editor exited abnormally")
 
     step "back to thread list"
-    sendKeys "Escape" (Substring "Item 2 of 5")
+    sendKeys "Escape" (Substring "Item 2 of 6")
 
 -- https://github.com/purebred-mua/purebred/issues/395
 testReloadsThreadListAfterReply :: PurebredTestCase
@@ -260,7 +262,7 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
 
     step "query for receiver"
-    sendLine "to:frase" (Substring "Item 1 of 2")
+    sendLine "to:frase" (Substring "Item 1 of 3")
 
     step "view mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
@@ -277,7 +279,7 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     assertSubstringS "Item 1 of 1"
 
     step "send mail"
-    sendKeys "y" (Substring "Item 1 of 2")
+    sendKeys "y" (Substring "Item 1 of 3")
 
     step "check current first mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred") >>= put
@@ -285,9 +287,9 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     assertSubstringS "Date: Thu, 17 Aug"
 
     step "update list of threads"
-    sendKeys "Escape" (Substring "Item 1 of 2")
+    sendKeys "Escape" (Substring "Item 1 of 3")
     sendKeys ":" Unconditional
-    sendKeys "Enter" (Substring "Item 1 of 3")
+    sendKeys "Enter" (Substring "Item 1 of 4")
 
     step "open first mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
@@ -346,19 +348,19 @@ testAbortedEditsResetState = purebredTmuxSession "aborted edits reset editor bac
 testBulkActionsOnMailsByInput :: PurebredTestCase
 testBulkActionsOnMailsByInput = purebredTmuxSession "perform bulk labeling on mails by editor" $
   \step -> do
+    nmConfig <- view envNotmuchConfig
     startApplication
 
     step "navigate to thread with two mails"
-    sendKeys "Down" (Substring "Item 2 of 5")
-    sendKeys "Down" (Substring "Item 3 of 5")
+    sendKeys "Down" (Substring "Item 2 of 6")
+    sendKeys "Down" (Substring "Item 3 of 6")
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet")
 
     step "toggle first mail"
-    sendKeys "*" (Regex $ selectedListItem <> "Feb'17.*WIP Refactor")
+    sendKeys "*" (Substring "Item 4 of 6")
 
     step "toggle second mail"
-    -- toggled *and* currently selected item
-    sendKeys "*" (Regex $ buildAnsiRegex [] [] ["43"] <> "Feb'17.*Re: WIP Refactor")
+    sendKeys "*" (Substring "Item 5 of 6")
 
     step "open mail tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
@@ -367,35 +369,35 @@ testBulkActionsOnMailsByInput = purebredTmuxSession "perform bulk labeling on ma
     -- guard against a case in which mails are already tagged with our test tag
     assertConditionS (Not (Substring "testTag"))
 
-    step "add new tag"
-    sendLine "+testTag" (
-      Regex (
-          "testTag"
-          -- first list item starting with the tag
-          <> buildAnsiRegex [] ["34"] [] <> "[[:space:]]+WIP Refactor[[:space:]]+\n"
-          -- next mail/list item
-          <> buildAnsiRegex [] ["37"] ["43"] <> "Feb'17.*testTag"
-          <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+Re: WIP Refactor"
-          )
-      ) >>= put
+    step "add a tag to the marked messages, not the displayed message"
+    sendLine "+testTag" (Substring "ViewMail-Mail Viewer") >>= put
 
     -- Editor is not displayed any more
     assertConditionS (Not (Substring "Labels:"))
     -- Every toggled list item is now untoggled
     assertConditionS (Not (Substring "Marked"))
 
+    step "return to the unified index with both messages tagged"
+    sendKeys "q" (Substring "Item 5 of 6") >>= put
+    assertRegexS "WIP Refactor[[:space:]]+I .*testTag\n"
+    assertRegexS "Re: WIP Refactor[[:space:]]+I .*testTag\n"
+
+    step "verify persisted tags after closing the mailer"
+    sendKeys "q" (Not (Substring "Purebred:"))
+    assertNotmuchCount nmConfig "tag:testTag" 2
+    assertNotmuchCount nmConfig "tag:testTag and subject:Refactor" 2
 
 testBulkActionsOnThreadsByInput :: PurebredTestCase
-testBulkActionsOnThreadsByInput = purebredTmuxSession "perform bulk labeling on threads by editor" $
+testBulkActionsOnThreadsByInput = purebredTmuxSession "perform bulk labeling on overview messages by editor" $
   \step -> do
     startApplication
 
-    step "Toggle two thread items"
+    step "Toggle two messages"
     sendKeys "*" (Regex $ toggledListItem <> "Aug.*Testmail with whitespace in the subject")
     -- The previous line has the same colour, so start colour matching from the first line
-    sendKeys "*" (Regex $ toggledListItem <> "Aug.*in the subject.*[[:space:]][[:space:]]Aug.*This is Purebred")
+    sendKeys "*" (Regex $ toggledListItem <> "Aug.*in the subject.*I\nAug.*This is Purebred")
 
-    step "open thread tag editor"
+    step "open message tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
       >>= put
 
@@ -405,37 +407,34 @@ testBulkActionsOnThreadsByInput = purebredTmuxSession "perform bulk labeling on 
     step "add tag"
     sendLine "+testTag" (
       Regex (
-          "testTag"
-          <> buildAnsiRegex [] ["37"] []
-          <> "[[:space:]]+Testmail with whitespace in the subject[[:space:]]*\n"
-          <> buildAnsiRegex [] ["34"] [] <> "Aug'17.*testTag"
-          <> buildAnsiRegex [] ["34"] [] <> "[[:space:]]+This is Purebred[[:space:]]+\n"
+          "Testmail with whitespace in the subject.*testTag\n"
+          <> buildAnsiRegex [] ["34"] [] <> "Aug'17.*This is Purebred.*testTag\n"
           )
       )
     
 
 testBulkActionsOnThreadsByKeybinding :: PurebredTestCase
 testBulkActionsOnThreadsByKeybinding =
-  purebredTmuxSession "perform bulk labeling on threads by keybinding" $
+  purebredTmuxSession "perform bulk labeling on overview messages by keybinding" $
   \step -> do
     startApplication
 
-    step "Toggle thread and list cursor moves to next list item"
-    sendKeys "*" (Regex $ toggledListItem <> "Aug'17.*whitespace in the subject[[:space:]]+\n")
+    step "Toggle message and list cursor moves to next list item"
+    sendKeys "*" (Regex $ toggledListItem <> "Aug'17.*whitespace in the subject.*I\n")
       >>= assertRegex (
         -- current selection
-        buildAnsiRegex [] ["30"] ["43"] <> "Aug'17 rjoost@url.use.*This is Purebred[[:space:]]+\n"
+        buildAnsiRegex [] ["30"] ["43"] <> "Aug'17 rjoost@url.use.*This is Purebred.*Ir\n"
         -- unselected rest
         <> newListItem <> "Feb'17.*WIP Refactor"
       )
 
-    step "Toggle thread and list cursor moves to next list item"
+    step "Toggle message and list cursor moves to next list item"
     sendKeys "*" (Regex $ selectedListItem <> "Feb'17.*WIP Refactor")
 
     step "Tag toggled list items using key binding"
     sendKeys "a" (Substring "New: 4  ]")
       -- untoggled
-      >>= assertRegex (buildAnsiRegex [] ["37"] [] <> "Aug'17.*whitespace in the subject[[:space:]]+\n")
+      >>= assertRegex (buildAnsiRegex [] ["37"] [] <> "Aug'17.*whitespace in the subject.*archive\n")
 
 testForwardsMailSuccessfully :: PurebredTestCase
 testForwardsMailSuccessfully = purebredTmuxSession "forwards mail successfully" $
@@ -558,14 +557,14 @@ testSubstringMatchesAreCleared = purebredTmuxSession "substring match indicator 
 
     step "No match indicator is shown"
     snapshot
-    assertRegexS "New:[[:space:]][0-9][[:space:]]+\\][[:space:]]+Threads"
+    assertRegexS "New:[[:space:]][0-9][[:space:]]+\\][[:space:]]+Index"
 
     step "search for Lorem mail"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
-    sendLine "Lorem ipsum" (Substring "Item 1 of 1")
+    sendLine "Lorem ipsum" (Substring "Item 1 of 2")
 
     step "show mail contents"
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet, consectetur")
@@ -583,7 +582,7 @@ testSubstringMatchesAreCleared = purebredTmuxSession "substring match indicator 
     sendKeys "\r" (Not (Substring "matches ]"))
 
     step "go back to threads"
-    sendKeys "Escape" (Regex "New:[[:space:]][0-9][[:space:]]+\\][[:space:]]+Threads")
+    sendKeys "Escape" (Regex "New:[[:space:]][0-9][[:space:]]+\\][[:space:]]+Index")
 
 
 testSubstringSearchInMailBody :: PurebredTestCase
@@ -596,7 +595,7 @@ testSubstringSearchInMailBody = purebredTmuxSession "search for substrings in ma
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
-    sendLine "Lorem ipsum" (Substring "Item 1 of 1")
+    sendLine "Lorem ipsum" (Substring "Item 1 of 2")
 
     step "show mail contents"
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet, consectetur")
@@ -1038,8 +1037,25 @@ testUserCanMoveBetweenThreads = purebredTmuxSession "user can navigate between t
     step "Navigate down the threads list"
     sendKeys "J" (Substring "HOLY PUREBRED")
 
+    step "next-thread navigation skips replies within the current thread"
+    sendKeys "J" (Substring "Beginning of large text")
+    sendKeys "J" (Substring "This is a HTML mail for purebred")
+
+    step "previous-thread navigation still selects the next unread reply"
+    sendKeys "K" (Regex "Subject:[[:space:]]+Re: WIP Refactor")
+    sendKeys "K" (Substring "HOLY PUREBRED")
+
     step "Navigate up the threads list"
     sendKeys "K" (Substring "This is a test mail for purebred")
+
+    step "ordinary message navigation also crosses thread boundaries"
+    sendKeys "j" (Substring "HOLY PUREBRED")
+    sendKeys "Up" (Substring "This is a test mail for purebred")
+    sendKeys "Down" (Substring "HOLY PUREBRED")
+    sendKeys "k" (Substring "This is a test mail for purebred")
+
+    step "return to the same selection in the index"
+    sendKeys "q" (Substring "Item 1 of 6")
 
 testRepliesToMailSuccessfully :: PurebredTestCase
 testRepliesToMailSuccessfully = purebredTmuxSession "replies to mail successfully" $
@@ -1108,10 +1124,10 @@ testCanJumpToFirstListItem = purebredTmuxSession "can jump to first and last mai
     startApplication
 
     step "Jump to last mail"
-    sendKeys "G" (Substring "5 of 5")
+    sendKeys "G" (Substring "6 of 6")
 
     step "Jump to first mail"
-    sendKeys "1" (Substring "1 of 5")
+    sendKeys "1" (Substring "1 of 6")
 
 testUpdatesReadState :: PurebredTestCase
 testUpdatesReadState = purebredTmuxSession "updates read state for mail and thread" $
@@ -1126,22 +1142,16 @@ testUpdatesReadState = purebredTmuxSession "updates read state for mail and thre
     step "view next unread in thread"
     sendKeys "Down" (Substring "2 of 2")
 
-    step "go back to thread list which is now read"
-    sendKeys "q" (Regex (buildAnsiRegex [] ["30"] ["43"] <> T.encodeUtf8 "Feb'17[[:space:]]Róman[[:space:]]Joost[[:space:]]+\\(2\\)"))
+    step "return to the selected reply, which is now read"
+    sendKeys "q" (Regex (buildAnsiRegex [] ["30"] ["43"] <> T.encodeUtf8 "Feb'17.*└─> Re: WIP Refactor"))
 
     step "set one mail to unread"
     sendKeys "Enter" (Substring "Beginning of large text")
-    sendKeys "t" $ Regex $
-      "I"
-      <> "[[:space:]]"
-      <> "Re: WIP Refactor[[:space:]]+"
-      <> buildAnsiRegex [] ["34"] ["49"]
+    sendKeys "t" (Substring "ViewMail-Mail Viewer")
 
-    step "returning to thread list shows entire thread as unread"
+    step "returning to the overview shows the selected reply as unread"
     sendKeys "q" $ Regex $
-      "I"
-      <> "[[:space:]]"
-      <> "WIP Refactor[[:space:]]"
+      T.encodeUtf8 "└─> Re: WIP Refactor[[:space:]]+I\n"
 
 testConfig :: PurebredTestCase
 testConfig = purebredTmuxSession "test custom config" $
@@ -1295,15 +1305,14 @@ testManageTagsOnMails = purebredTmuxSession "manage tags on mails" $
     sendKeys "`" (Regex (buildAnsiRegex [] ["37"] []))
 
     step "enter new tag"
-    sendLine "+inbox +foo +bar" (Regex ("foo"
+    sendLine "+inbox +foo +bar" (Substring "This is a test mail")
+
+    step "go back to the index and check the message's tags"
+    sendKeys "Escape" (Regex ("foo"
                              <> buildAnsiRegex [] ["30"] []
                              <> "[[:space:]]"
                              <> buildAnsiRegex [] ["36"] []
                              <> "bar"))
-      >>= assertSubstring "This is a test mail"
-
-    step "go back to list of threads"
-    sendKeys "Escape" (Substring "List of Threads")
 
     -- find newly tagged mail
     step "focus tag search"
@@ -1325,16 +1334,13 @@ testManageTagsOnMails = purebredTmuxSession "manage tags on mails" $
     sendKeys "Escape" (Regex "This is a test mail for purebred[[:space:]]+$")
 
 testManageTagsOnThreads :: PurebredTestCase
-testManageTagsOnThreads = purebredTmuxSession "manage tags on threads" $
+testManageTagsOnThreads = purebredTmuxSession "manage tags on individual overview messages" $
   \step -> do
     startApplication
 
-    -- setup: tag the mails in the thread with two different tags and then
-    -- tag the thread as a whole with a new tag. All mails should keep their
-    -- distinct tags, while having received a new tag.
-    step "navigate to thread"
-    sendKeys "Down" (Substring "Item 2 of 5")
-    sendKeys "Down" (Substring "Item 3 of 5")
+    step "navigate to the root message"
+    sendKeys "Down" (Substring "Item 2 of 6")
+    sendKeys "Down" (Substring "Item 3 of 6")
 
     step "show thread mails"
     sendKeys "Enter" (Substring "ViewMail")
@@ -1343,50 +1349,38 @@ testManageTagsOnThreads = purebredTmuxSession "manage tags on threads" $
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
 
     step "add new tag"
-    sendLine "+archive" (Substring "archive")
+    sendLine "+archive" (Substring "ViewMail-Mail Viewer")
 
     step "move to second mail"
-    sendKeys "Down" (Substring "Item 2 of 2")
+    sendKeys "Down" (Substring "Item 4 of 6")
 
     step "open mail tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
 
     step "add new tag"
-    sendLine "+replied -inbox" (Substring "r")
+    sendLine "+replied -inbox" (Substring "ViewMail-Mail Viewer")
 
-    step "thread tags shows new tags"
-    sendKeys "Escape" $ Regex $
-      "r"  -- replied
-      <> "[[:space:]]"
-      <> buildAnsiRegex [] ["36"] [] <> "archive" <> buildAnsiRegex [] ["30"] []
+    step "the overview keeps each message's own tags"
+    sendKeys "Escape" (Substring "Index-Messages") >>= put
+    assertRegexS "WIP Refactor[[:space:]]+I .*archive\n"
+    assertRegexS $ T.encodeUtf8 "└─> Re: WIP Refactor[[:space:]]+r\n"
 
-    step "open thread tag editor"
+    step "open the selected reply's tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
 
-    step "remove tag"
-    -- "cheating" here a bit, since just invoking tmux with sending literally
-    -- "-only" will fail due to tmux parsing it as an argument, but the mail is
-    -- already tagged with "thread" so the additional adding won't do anything
-    sendLine "+thread" $ Regex $
-      "r"  -- replied
-      <> "[[:space:]]"
-      <> buildAnsiRegex [] ["36"] [] <> "archive" <> buildAnsiRegex [] ["30"] []
-      <> "[[:space:]]"
-      <> buildAnsiRegex [] ["36"] [] <> "thread" <> buildAnsiRegex [] ["30"] []
+    step "tag only the reply"
+    sendLine "+thread" (Substring "Index-Messages") >>= put
+    assertRegexS "Re: WIP Refactor[[:space:]]+r .*thread\n"
+    assertRegexS "WIP Refactor[[:space:]]+I .*archive\n"
 
     step "show thread mails"
     sendKeys "Enter" (Substring "ViewMail")
 
-    step "second mail shows old tag"
-    sendKeys "Escape" $ Regex $
-      "r"  -- replied
-      <> "[[:space:]]"
-      <> buildAnsiRegex [] ["36"] [] <> "archive" <> buildAnsiRegex [] ["30"] []
-      <> "[[:space:]]"
-      <> buildAnsiRegex [] ["36"] [] <> "thread" <> buildAnsiRegex [] ["30"] []
-      <> "[[:space:]]WIP Refactor"
+    step "return to the same reply"
+    sendKeys "Escape" (Substring "Index-Messages") >>= put
+    assertRegexS "Re: WIP Refactor[[:space:]]+r .*thread\n"
 
-    step "open thread tag editor"
+    step "open message tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
 
     step "abort editing"
@@ -1418,7 +1412,7 @@ testShowsAndClearsError = purebredTmuxSession "shows and clears error" $
       >>= assertRegex "(open|with)(Binary)?File:.*\\s*does not exist"
 
     step "error is cleared with next registered keybinding"
-    sendKeys "Up" (Substring "Purebred: Item 1 of 5")
+    sendKeys "Up" (Substring "Purebred: Item 1 of 6")
 
 testSetsMailToRead :: PurebredTestCase
 testSetsMailToRead = purebredTmuxSession "user can toggle read tag" $
@@ -1429,14 +1423,15 @@ testSetsMailToRead = purebredTmuxSession "user can toggle read tag" $
     sendKeys "Enter" (Substring "This is a test mail for purebred")
 
     step "first unread mail is opened"
-    sendKeys "Escape" (Substring "List of Threads")
+    sendKeys "Escape" (Substring "Index-Messages")
       >>= assertRegex (buildAnsiRegex [] ["30"] [] <> ".*Testmail")
 
     step "show mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
 
     step "toggle single mail back to unread (bold again)"
-    sendKeys "t" (Regex (buildAnsiRegex [] ["37"] [] <> ".*Testmail"))
+    sendKeys "t" (Substring "ViewMail-Mail Viewer")
+    sendKeys "q" (Regex (buildAnsiRegex [] ["37"] [] <> ".*Testmail"))
 
 testCanToggleHeaders :: PurebredTestCase
 testCanToggleHeaders = purebredTmuxSession "user can toggle Headers" $
@@ -1474,22 +1469,138 @@ testUserViewsMailSuccessfully = purebredTmuxSession "user can view mail" $
     sendKeys "q" (Substring "WIP Refactor")
 
     step "Move down to threaded mails"
-    sendKeys "Down" (Substring "Purebred: Item 2 of 5")
-    sendKeys "Down" (Substring "Purebred: Item 3 of 5")
-    sendKeys "Enter" (Substring "Re: WIP Refactor")
+    sendKeys "Down" (Substring "Purebred: Item 2 of 6")
+    sendKeys "Down" (Substring "Purebred: Item 3 of 6")
+    sendKeys "Enter" (Substring "Beginning of large text")
 
     step "Scroll down"
     sendKeys "Enter" (Substring "Beginning of large text")
-    sendKeys "Space" (Substring "Sed ut perspiciatis")
+    sendKeys "Space" (Substring "1914 translation by H. Rackham")
 
     step "go to next unread mail"
     sendKeys "j" (Substring "Re: WIP Refactor")
 
     step "Scroll down (again)"
-    sendKeys "Space" (Substring "Sed ut perspiciatis")
+    sendKeys "Space" (Substring "1914 translation by H. Rackham")
 
     step "go to previous mail with reset scroll state"
     sendKeys "k" (Regex "Subject:[[:space:]].*WIP Refactor")
+
+testShowsReplyNesting :: PurebredTestCase
+testShowsReplyNesting = purebredTmuxSession "overview shows every reply and opens the selected message" $
+  \step -> do
+    maildir <- view envMaildir
+    nmConfig <- view envNotmuchConfig
+    let messages =
+          [ ("root", "", "01", "Tree root")
+          , ("first", "root", "02", "First reply")
+          , ("last", "root", "03", "Last reply")
+          , ("nested", "first", "04", "Nested reply")
+          , ("nested-last", "last", "05", "Nested last")
+          ]
+        sender ident = case ident of
+          "root" -> "\"A very long sender name that should not overlap\" <root@example.test>"
+          "nested" -> T.encodeUtf8 "\"界界界界界界界界界界界界\" <nested@example.test>"
+          _ -> "author@example.test"
+    liftIO $ do
+      for_ messages $ \(ident, parent, day, subject) ->
+        B.writeFile (maildir </> "new" </> ident) $ B.unlines $
+          [ "From: " <> sender ident
+          , "To: reader@example.test"
+          , "Date: " <> day <> " Jan 2026 12:00:00 +0000"
+          , "Message-ID: <tree-" <> B.pack ident <> "@example.test>"
+          , "Subject: " <> subject
+          ] <>
+          [ "In-Reply-To: <tree-" <> parent <> "@example.test>" | parent /= "" ] <>
+          [ "", "Body of " <> subject ]
+      setUpNotmuch nmConfig
+    startApplication
+
+    step "show the complete tree before opening a message"
+    snapshot
+    assertSubstringS $ T.encodeUtf8 "├─> First reply"
+    assertSubstringS $ T.encodeUtf8 "│   └─> Nested reply"
+    assertSubstringS $ T.encodeUtf8 "└─> Last reply"
+    assertSubstringS $ T.encodeUtf8 "    └─> Nested last"
+    assertSubstringS $ T.encodeUtf8 "A very long sende… Tree root"
+    assertSubstringS $ T.encodeUtf8 "界界界界界界界界…  │   └─> Nested reply"
+    assertRegexS "Tree root[[:space:]]+I\n"
+    assertRegexS "Nested reply[[:space:]]+I\n"
+    assertConditionS (Not (Substring "should not overlap"))
+    assertConditionS (Not (Substring "root@example.test"))
+    assertConditionS (Not (Substring "Body of Tree root"))
+
+    step "find the reply tree"
+    findMail step "id:tree-root@example.test"
+
+    step "messages without tags retain the same tree column"
+    sendKeys "`" (Substring "Labels:")
+    sendLine "=" (Substring "Index-Messages") >>= put
+    assertSubstringS $ T.encodeUtf8 "A very long sende… Tree root"
+    assertRegexS "Tree root[[:space:]]+\n"
+
+    step "select a nested reply in tree order"
+    sendKeys "j" (Substring "Item 2 of 5")
+    sendKeys "j" (Substring "Item 3 of 5")
+    sendKeys "Enter" (Substring "Body of Nested reply") >>= put
+    assertConditionS (Not (Substring (T.encodeUtf8 "├─> First reply")))
+    assertConditionS (Not (Substring "Tree root"))
+    sendKeys "q" (Substring "Index-Messages") >>= put
+    assertSubstringS "Item 3 of 5"
+
+    step "tag only the selected reply without changing its nesting"
+    sendKeys "`" (Substring "Labels:")
+    sendLine "+tree-tag" (Substring "Index-Messages") >>= put
+    assertSubstringS "tree-tag"
+    assertSubstringS $ T.encodeUtf8 "界界界界界界界界…  │   └─> Nested reply"
+    assertRegexS "Nested reply[[:space:]]+I .*tree-tag\n"
+
+    step "bulk tagging affects only marked message rows"
+    sendKeys "*" (Substring "Item 4 of 5")
+    sendKeys "*" (Substring "Item 5 of 5")
+    sendKeys "`" (Substring "Labels:")
+    sendLine "+bulk-tree" (Substring "Index-Messages")
+
+    step "open an unread message rather than the first unread in its thread"
+    sendKeys "Enter" (Substring "Body of Nested last")
+
+    step "marks survive entering the reader and returning to the index"
+    sendKeys "k" (Substring "Body of Last reply")
+    sendKeys "t" (Substring "ViewMail-Mail Viewer")
+    sendKeys "*" (Substring "Body of Nested last")
+    sendKeys "q" (Substring "Item 5 of 5") >>= put
+    assertSubstringS "Marked: 1"
+    sendKeys "Enter" (Substring "Body of Nested last") >>= put
+    assertSubstringS "Marked: 1"
+
+    step "reader tagging uses the same marks as the index"
+    sendKeys "`" (Substring "Labels:")
+    sendLine "+shared-mark" (Substring "ViewMail-Mail Viewer")
+    sendKeys "q" (Substring "Item 5 of 5")
+
+    step "long tags are shown in full on the right"
+    sendKeys "`" (Substring "Labels:")
+    sendLine "+012345678901234567890123456789" (Substring "Index-Messages") >>= put
+    assertSubstringS $ T.encodeUtf8 "author@example.te…     └─> Nested last"
+    assertRegexS "Nested last[[:space:]]+I .*012345678901234567890123456789\n"
+
+    step "tags take space from the sender rather than losing their final characters"
+    sendKeys "`" (Substring "Labels:")
+    sendLine "= +inbox +012345678901234567890123456789012345678901234 +school +list"
+      (Substring "Index-Messages") >>= put
+    assertRegexS "012345678901234567890123456789012345678901234.*school.*list\n"
+
+    step "verify persisted tags after closing the mailer"
+    sendKeys "q" (Not (Substring "Purebred:"))
+    assertNotmuchCount nmConfig "tag:tree-tag" 1
+    assertNotmuchCount nmConfig "tag:tree-tag and id:tree-nested@example.test" 1
+    assertNotmuchCount nmConfig "tag:bulk-tree" 2
+    assertNotmuchCount nmConfig
+      "tag:bulk-tree and (id:tree-nested@example.test or id:tree-last@example.test)" 2
+    assertNotmuchCount nmConfig "tag:shared-mark" 1
+    assertNotmuchCount nmConfig "tag:shared-mark and id:tree-last@example.test" 1
+    assertNotmuchCount nmConfig "tag:unread and id:tree-last@example.test" 1
+    assertNotmuchCount nmConfig "tag:012345678901234567890123456789012345678901234 and tag:school and tag:list" 1
 
 testUserCanManipulateNMQuery :: PurebredTestCase
 testUserCanManipulateNMQuery =
@@ -1710,7 +1821,7 @@ testReplyRendersNonASCIIHeadersCorrectly =
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] []))
 
     step "search for msg <1234@url>"
-    sendLine "id:1234@url" (Substring "Item 1 of 1")
+    sendLine "id:1234@url" (Substring "Item 1 of 2")
 
     step "open thread"
     sendKeys "Enter" (Substring "Beginning of large text")
@@ -1781,7 +1892,7 @@ findMail step query = do
   sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
   sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "[[:space:]]+"))
   step "enter free text search"
-  sendLine query (Substring "Item 1 of 1")
+  sendLine query (Substring "Index-Messages")
 
 assertEditorResetsToInitialValue ::
      HasTmuxSession testEnv
@@ -1843,6 +1954,19 @@ assertMailSuccessfullyParsed fp = do
   contents <- liftIO $ B.readFile fp
   let result = parseMail contents
   liftIO $ assertBool "expected successful MIMEMessage" (isRight result)
+
+-- | The storage server can keep writes buffered until its database handle closes.
+assertNotmuchCount :: MonadIO m => FilePath -> String -> Int -> m ()
+assertNotmuchCount cfg query expected = liftIO $ go (6 :: Int) 62500
+  where
+  expectedOutput = B.pack (show expected <> "\n")
+  go retries delay = do
+    (out, _) <- readProcess_ $ proc "notmuch" ["--config=" <> cfg, "count", query]
+    if LB.toStrict out == expectedOutput
+      then pure ()
+      else if retries > 0
+        then threadDelay delay >> go (retries - 1) (delay * 2)
+        else assertEqual ("notmuch count " <> query) expectedOutput (LB.toStrict out)
 
 -- | Check number of files in dir matches expectation.
 --

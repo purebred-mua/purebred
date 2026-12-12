@@ -42,6 +42,7 @@ module Purebred.Types.UI
   , veState
 
   , Toggleable
+  , ReplyPosition(..)
   ) where
 
 import Control.DeepSeq (NFData)
@@ -53,6 +54,10 @@ import GHC.Generics (Generic)
 import qualified Brick.Focus as Brick
 
 {-# ANN module "HLint: ignore Avoid lambda" #-}
+
+-- | A branch's position among its parent's replies.
+data ReplyPosition = MoreReplies | LastReply
+  deriving (Eq, Show)
 
 -- | Widget identifiers. Each rendered widget has one unique
 -- identifier in Purebred's UI.

@@ -36,29 +36,27 @@ displayMailKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (abort *> switchView @'Threads @'ListOfThreads)
     , Keybinding (V.EvKey (V.KChar 'q') []) (abort *> switchView @'Threads @'ListOfThreads)
     , Keybinding (V.EvKey V.KBS []) scrollPageUp
-    , Keybinding (V.EvKey (V.KChar '*') []) (toggleListItem *> listDown)
+    , Keybinding (V.EvKey (V.KChar '*') []) (toggleListItem *> listDown *> displayMail)
     , Keybinding (V.EvKey (V.KChar 't') []) setUnread
     , Keybinding (V.EvKey (V.KChar ' ') []) scrollPageDown
     , Keybinding (V.EvKey (V.KChar 'h') []) toggleHeaders
     , Keybinding (V.EvKey (V.KChar '`') []) (switchView @'ViewMail @'ManageMailTagsEditor)
 
     , Keybinding (V.EvKey V.KUp [])
-        (switchView @'ViewMail @'ListOfMails *> listUp *> displayMail)
+        (listUp *> displayMail)
     , Keybinding (V.EvKey V.KDown [])
-        (switchView @'ViewMail @'ListOfMails *> listDown *> displayMail)
+        (listDown *> displayMail)
     , Keybinding (V.EvKey (V.KChar 'j') []) (listDown !*> displayMail)
     , Keybinding (V.EvKey (V.KChar 'k') []) (listUp !*> displayMail)
     , Keybinding (V.EvKey (V.KChar 'J') [])
         ( noop
-          !*> listDown @'Threads @'ListOfThreads
-          !*> displayThreadMails
+          !*> nextThread
           !*> selectNextUnread
           !*> displayMail
         )
     , Keybinding (V.EvKey (V.KChar 'K') [])
         ( noop
-          !*> listUp @'Threads @'ListOfThreads
-          !*> displayThreadMails
+          !*> previousThread
           !*> selectNextUnread
           !*> displayMail
         )

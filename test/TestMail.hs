@@ -29,7 +29,7 @@ import Control.Monad (replicateM)
 import Test.Tasty.HUnit ((@=?), testCase)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck
-       (testProperty, Arbitrary, arbitrary, choose)
+       (testProperty, Arbitrary, arbitrary, choose, elements)
 import Test.QuickCheck.Instances ()
 
 import Notmuch (mkTag, tagMaxLen)
@@ -61,7 +61,7 @@ testRemovingTags = testProperty "remove tags" propRemoveTags
 testTagOpsWithReset :: TestTree
 testTagOpsWithReset = testCase "tag ops with reset" $ ["archive"] @=? view mailTags actual
   where
-    m = NotmuchMail "subject" "from" time ["foo", "bar"] "asdf"
+    m = NotmuchMail "subject" "from" time ["foo", "bar"] "asdf" []
     time = UTCTime (fromGregorian 2018 1 15) (secondsToDiffTime 123)
     actual = tagItem [ResetTags, AddTag "archive"] m
 
@@ -79,3 +79,7 @@ instance Arbitrary NotmuchMail where
         <*> arbitrary
         <*> arbitrary
         <*> (T.encodeUtf8 <$> arbitrary)
+        <*> arbitrary
+
+instance Arbitrary ReplyPosition where
+  arbitrary = elements [MoreReplies, LastReply]

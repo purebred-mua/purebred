@@ -118,7 +118,7 @@ mailView =
               , Tile Hidden ComposeTo
               ]
           ]
-    , _vFocus = ListOfMails
+    , _vFocus = ScrollingMailView
     }
 
 composeView :: View

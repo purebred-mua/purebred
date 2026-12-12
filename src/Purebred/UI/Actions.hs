@@ -69,6 +69,8 @@ module Purebred.UI.Actions (
   , displayMail
   , setUnread
   , displayThreadMails
+  , nextThread
+  , previousThread
   , toggleHeaders
   , switchComposeEditor
   , senderReply
@@ -133,12 +135,13 @@ import Data.Attoparsec.ByteString.Char8 (parseOnly)
 import qualified Data.Attoparsec.Text as AT (parseOnly)
 import Data.Vector.Lens (vector)
 import Data.List.NonEmpty (NonEmpty(..))
-import Data.List (union)
+import Data.List (find, union)
+import qualified Data.Map.Strict as Map
 import qualified Data.Vector as Vector
 import Prelude hiding (readFile, unlines)
 import Data.Maybe (fromMaybe)
-import Data.Foldable (fold, toList)
-import Data.Functor.Identity (Identity(..))
+import Data.Foldable (fold, for_, toList)
+import Control.Applicative ((<|>))
 import Control.Lens
        (_Just, to, at, ix, _1, _2, toListOf, traversed,
         filtered, set, over, preview, view, views, (&), firstOf, non, Traversal',
@@ -168,7 +171,7 @@ import Purebred.Storage.Mail
        , writeEntityToPath)
 import Purebred.UI.Views
        (mailView, toggleLastVisibleWidget, indexView, resetView,
-        focusedViewWidget)
+        focusedViewWidget, focusedViewName)
 import Purebred.Plugin.Internal
 import Purebred.Storage.Tags (TagOp(AddTag, RemoveTag), hasTag, parseTagOps, tagItem)
 import Purebred.System (tryIO)
@@ -282,18 +285,18 @@ class HasList (n :: Name) where
 
 instance HasList 'ListOfThreads where
   type T 'ListOfThreads = Items
-  type E 'ListOfThreads = Toggleable NotmuchThread
+  type E 'ListOfThreads = Toggleable ThreadMail
   list = asThreadsView . miListOfThreads
 
 instance HasList 'ListOfMails where
-  type T 'ListOfMails = Vector.Vector
-  type E 'ListOfMails = Toggleable NotmuchMail
-  list = asThreadsView . miListOfMails
+  type T 'ListOfMails = Items
+  type E 'ListOfMails = Toggleable ThreadMail
+  list = asThreadsView . miListOfThreads
 
 instance HasList 'ScrollingMailView where
-  type T 'ScrollingMailView = Vector.Vector
-  type E 'ScrollingMailView = Toggleable NotmuchMail
-  list = asThreadsView . miListOfMails
+  type T 'ScrollingMailView = Items
+  type E 'ScrollingMailView = Toggleable ThreadMail
+  list = asThreadsView . miListOfThreads
 
 instance HasList 'ComposeListOfAttachments where
   type T 'ComposeListOfAttachments = Vector.Vector
@@ -369,10 +372,9 @@ completeMailTags s =
     case getEditorTagOps @'ManageMailTagsEditor s of
         Left msg -> pure $ set asUserMessage (Just msg) s
         Right ops -> flip execStateT s $ do
-            modifying (asThreadsView . miListOfThreads) (L.listModify (over _2 (tagItem ops)))
             toggledOrSelectedItemHelper
               @'ScrollingMailView
-              (manageMailTags ops)
+              (manageIndexTags ops)
               (tagItem ops)
             modify (toggleLastVisibleWidget ManageMailTagsEditor)
 
@@ -408,14 +410,7 @@ instance Completable 'ComposeSubject where
 instance Completable 'ConfirmDialog where
   complete = hide ComposeView 0 ConfirmDialog
 
--- | Applying tag operations on threads
--- Note: notmuch does not support adding tags to threads themselves, instead we'll
--- apply all tag operations on mails in the thread. Instead of reloading the
--- thread, we'll apply all tag operations on the thread type as well, which are
--- not persisted to the database. This strategy is faster since it does not need
--- any database access above tagging mails, but it could pose a problem if tags
--- don't show up in the UI.
---
+-- | Apply tag operations to selected messages in the thread overview.
 instance Completable 'ManageThreadTagsEditor where
   complete = do
     s <- get
@@ -424,7 +419,7 @@ instance Completable 'ManageThreadTagsEditor where
       Right ops -> do
         toggledOrSelectedItemHelper
           @'ListOfThreads
-          (manageThreadTags ops)
+          (manageIndexTags ops)
           (tagItem ops)
         modify (toggleLastVisibleWidget SearchThreadsEditor)
 
@@ -1085,28 +1080,32 @@ displayMail =
     , _aAction = do
         Brick.vScrollToBeginning (makeViewportScroller @'ScrollingMailView)
         updateStateWithParsedMail
-        updateReadState RemoveTag
+        reader <- gets ((== ViewMail) . focusedViewName)
+        when reader $ updateReadState RemoveTag
     }
 
--- | Sets the mail list to the mails for the selected thread. Does
--- not select a mail; a movement action such as 'displayNextUnread'
--- should follow this action.
+-- | Compatibility action: messages are already loaded in the unified index.
 --
 displayThreadMails :: Action 'Threads 'ListOfThreads ()
 displayThreadMails =
     Action
-    { _aDescription = ["display an e-mail for threads"]
-    , _aAction = do
-        -- Update the Application state with all mails found for the
-        -- currently selected thread.
-        server <- use storageServer
-        selectedItemHelper (asThreadsView . miListOfThreads) $ \(_, t) ->
-          runExceptT (Purebred.Storage.Client.getThreadMessages (Identity t) server)
-            >>= either showError (\vec -> do
-              let vec' = fmap (False,) vec
-              modifying (asThreadsView . miMails . listList) (L.listReplace vec' Nothing)
-              assign (asThreadsView . miMails . listLength) (Just (length vec')) )
+    { _aDescription = ["use the selected message in the index"]
+    , _aAction = pure ()
     }
+
+nextThread, previousThread :: Action 'Threads 'ListOfThreads ()
+nextThread = moveThread True
+previousThread = moveThread False
+
+moveThread :: Bool -> Action 'Threads 'ListOfThreads ()
+moveThread forward = Action [if forward then "next thread" else "previous thread"] $ do
+  rows <- use (asThreadsView . miListOfThreads)
+  for_ (L.listSelectedElement rows) $ \(i, (_, entry)) -> do
+    let indexed = zip [0..] (toList (view L.listElementsL rows))
+        candidates = if forward then drop (i + 1) indexed else reverse (take i indexed)
+        ident = view (threadMailThread . thId) entry
+    for_ (find ((/= ident) . view (_2 . _2 . threadMailThread . thId)) candidates) $ \(j, _) ->
+      modifying (asThreadsView . miListOfThreads) (L.listMoveTo j)
 
 setUnread :: Action 'ViewMail 'ScrollingMailView ()
 setUnread =
@@ -1262,12 +1261,12 @@ setTags ops =
           ScrollingMailView ->
             toggledOrSelectedItemHelper
               @'ScrollingMailView
-              (manageMailTags ops)
+              (manageIndexTags ops)
               (tagItem ops)
           ListOfThreads ->
             toggledOrSelectedItemHelper
               @'ListOfThreads
-              (manageThreadTags ops)
+              (manageIndexTags ops)
               (tagItem ops)
           _ -> error "setTags called on widget without a registered handler"
 
@@ -1285,12 +1284,16 @@ selectNextUnread :: Action 'ViewMail 'ListOfMails ()
 selectNextUnread = Action
   { _aDescription = ["select next unread"]
   , _aAction = do
-      -- find by unread tag...
       p <- uses (asConfig . confNotmuch . nmNewTag) hasTag
-      -- but if there is no resulting selection, move to the
-      -- last element in the list
-      let f l = maybe (L.listMoveTo (-1) l) (const l) (view L.listSelectedL l)
-      modifying (asThreadsView . miListOfMails) (f . L.listFindBy (p . view _2))
+      rows <- use (asThreadsView . miListOfThreads)
+      for_ (L.listSelectedElement rows) $ \(_, (_, entry)) -> do
+        let ident = view (threadMailThread . thId) entry
+            members = filter ((== ident) . view (_2 . _2 . threadMailThread . thId))
+              (zip [0..] (toList (view L.listElementsL rows)))
+            chosen = find (p . view (_2 . _2)) members
+              <|> safeLast members
+        for_ chosen $ \(i, _) ->
+          modifying (asThreadsView . miListOfThreads) (L.listMoveTo i)
   }
 
 -- | Toggles or untoggles the selected item.
@@ -1349,7 +1352,7 @@ handleConfirm = Action ["handle confirmation"] keepOrDiscardDraft
 --
 composeAsNew :: Action 'ViewMail 'ScrollingMailView ()
 composeAsNew = Action ["edit mail as new"] $
-  preuse (asThreadsView .  miListOfMails . to L.listSelectedElement . _Just . _2 . _2)
+  preuse (asThreadsView . miListOfThreads . L.listSelectedElementL . _2 . threadMailMail)
     >>= maybe
       (showWarning "No mail selected")
       (\mail -> do
@@ -1385,7 +1388,7 @@ fileBrowserToggleFile =
 --
 searchRelated :: Action 'Threads 'ListOfThreads ()
 searchRelated = Action ["search related mail"] $ do
-  authors <- preuse (asThreadsView . miThreads . listList . to L.listSelectedElement . _Just . _2 . _2 . thAuthors . traverse)
+  authors <- preuse (asThreadsView . miThreads . listList . to L.listSelectedElement . _Just . _2 . _2 . threadMailThread . thAuthors . traverse)
   case firstOf traverse authors of
     Nothing -> runExceptT (throwError (InvalidQueryError "No authors availabe to perform search"))
       >>= either showError (const $ pure ())
@@ -1550,8 +1553,8 @@ updateStateWithParsedMail = do
   textwidth <- use (asConfig . confMailView . mvTextWidth)
   preferredContentType <- use (asConfig . confMailView . mvPreferredContentType)
   s <- get
-  selectedItemHelper (asThreadsView . miListOfMails) $ \(_, m) ->
-    runExceptT (parseMail m server >>= bodyToDisplay s textwidth charsets preferredContentType)
+  selectedItemHelper (asThreadsView . miListOfThreads) $ \(_, entry) ->
+    runExceptT (parseMail (view threadMailMail entry) server >>= bodyToDisplay s textwidth charsets preferredContentType)
     >>= either
       (\e -> do
         showError e
@@ -1563,6 +1566,7 @@ updateStateWithParsedMail = do
          assign (asMailView . mvSearchIndex) 0
          Brick.invalidateCacheEntry ScrollingMailView
          modifying (asViews . vsFocusedView) (Brick.focusSetCurrent ViewMail)
+         assign (asViews . vsViews . ix ViewMail . vFocus) ScrollingMailView
          assign (asMailView . mvAttachments) (setEntities pmail) )
   where
     setEntities m =
@@ -1573,16 +1577,9 @@ updateStateWithParsedMail = do
 --
 updateReadState :: (MonadState AppState m, MonadIO m) => (Tag -> TagOp) -> m ()
 updateReadState con = do
-  -- Also update the thread to reflect the change. We used
-  -- to pull the thread out of the database again when we
-  -- navigated back to the index of threads, but does not
-  -- always garantee an updated tag list. See #249
   op <- con <$> use (asConfig . confNotmuch . nmNewTag)
-  toggledOrSelectedItemHelper
-    @'ScrollingMailView
-    (manageMailTags [op])
-    (tagItem [op])
-  modifying (asThreadsView . miListOfThreads) (L.listModify (over _2 $ tagItem [op]))
+  selected <- preuse (asThreadsView . miListOfThreads . L.listSelectedElementL . _2 . threadMailMail)
+  for_ selected $ \mail -> manageMailTags [op] [mail]
 
 manageMailTags ::
      (Traversable t, MonadIO m, MonadState AppState m)
@@ -1593,7 +1590,10 @@ manageMailTags ops ms = do
   result <- applyTagOps ops ms
   case result of
     Left e -> showError e
-    Right _ -> pure ()
+    Right updated -> do
+      let updatedTags = Map.fromList [(view mailId m, view mailTags m) | m <- toList updated]
+          refresh m = maybe m (\ts -> set mailTags ts m) (Map.lookup (view mailId m) updatedTags)
+      modifying (asThreadsView . miListOfThreads . L.listElementsL . traversed . _2 . threadMailMail) refresh
 
 -- | Build the MIMEMessage, sanitize filepaths, serialize and send it
 --
@@ -1801,18 +1801,12 @@ mimeType =
   fromRight contentTypeApplicationOctetStream
   . parseOnly parseContentType . defaultMimeLookup . T.pack
 
-manageThreadTags ::
+manageIndexTags ::
      (Traversable t, MonadIO m, MonadState AppState m)
   => [TagOp]
-  -> t NotmuchThread
+  -> t ThreadMail
   -> m ()
-manageThreadTags ops ts = do
-  server <- use storageServer
-  runExceptT
-    ( Purebred.Storage.Client.getThreadMessages ts server
-      >>= applyTagOps ops
-    )
-    >>= either showError (const $ pure ())
+manageIndexTags ops = manageMailTags ops . fmap (view threadMailMail)
 
 keepOrDiscardDraft :: (MonadIO m, MonadState AppState m) => m ()
 keepOrDiscardDraft = do
