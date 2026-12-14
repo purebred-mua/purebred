@@ -1,5 +1,5 @@
 -- This file is part of purebred
--- Copyright (C) 2018-2021 Róman Joost and Fraser Tweedale
+-- Copyright (C) 2018-2026 Róman Joost and Fraser Tweedale
 --
 -- purebred is free software: you can redistribute it and/or modify
 -- it under the terms of the GNU Affero General Public License as published by
@@ -150,10 +150,14 @@ currentItemW :: ListWithLength t e -> Widget n
 currentItemW (ListWithLength l len) = str $
   maybe
     "No items"
-    (\i -> "Item " <> show (i + 1) <> " of " <> maybe "?" show len)
+    (\i -> "Item " <> show (i + 1) <> " of " <> maybe "?" showLength len)
     (view L.listSelectedL l)
+
+showLength :: ListLength -> String
+showLength (Exact n) = show n
+showLength (AtLeast n) = show n <> "+"
 
 -- | Convenience function for promoting a brick list to a 'ListWithLength',
 -- using 'length' on the underlying list.
 lwl :: (Foldable t) => L.GenericList Name t e -> ListWithLength t e
-lwl l = ListWithLength l (views L.listElementsL (Just . length) l)
+lwl l = ListWithLength l (views L.listElementsL (Just . Exact . length) l)

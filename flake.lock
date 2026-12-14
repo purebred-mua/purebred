@@ -511,6 +511,19 @@
         "type": "github"
       }
     },
+    "hs-notmuch-0-3-3": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1000000000,
+        "narHash": "sha256-+ETWMcWnCF00FxOOg3tabpPzCUZyv2yZnaponjuiiZg=",
+        "type": "tarball",
+        "url": "https://hackage.haskell.org/package/notmuch-0.3.3/notmuch-0.3.3.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://hackage.haskell.org/package/notmuch-0.3.3/notmuch-0.3.3.tar.gz"
+      }
+    },
     "hyper-linux": {
       "inputs": {
         "nixpkgs": [
@@ -714,6 +727,7 @@
       "inputs": {
         "flake-compat": "flake-compat",
         "haskellNix": "haskellNix",
+        "hs-notmuch-0-3-3": "hs-notmuch-0-3-3",
         "nixpkgs": [
           "haskellNix",
           "nixpkgs-unstable"

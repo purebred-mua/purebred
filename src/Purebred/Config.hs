@@ -1,5 +1,5 @@
 -- This file is part of purebred
--- Copyright (C) 2017-2021 Róman Joost and Fraser Tweedale
+-- Copyright (C) 2017-2026 Róman Joost and Fraser Tweedale
 --
 -- purebred is free software: you can redistribute it and/or modify
 -- it under the terms of the GNU Affero General Public License as published by
@@ -182,6 +182,7 @@ defaultConfig = do
     , _confNotmuch = NotmuchSettings
       { _nmSearch = "tag:inbox"
       , _nmDatabase = dbPath
+      , _nmThreadLoadStrategy = Eager
       , _nmNewTag = "unread"
       , _nmDraftTag = "draft"
       , _nmSentTag = "sent"

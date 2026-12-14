@@ -1,5 +1,5 @@
 -- This file is part of purebred
--- Copyright (C) 2018-2020 Fraser Tweedale
+-- Copyright (C) 2018-2026 Fraser Tweedale
 --
 -- purebred is free software: you can redistribute it and/or modify
 -- it under the terms of the GNU Affero General Public License as published by
@@ -99,6 +99,9 @@ splitAt i (V chunks) = case chunks of
 
 type instance Index (V a) = Int
 type instance IxValue (V a) = a
+
+instance Each (V a) (V b) a b where
+  each = traversed
 
 instance Ixed (V a) where
   ix n = splitIso (n + 1) . _1 . _VIso . _last . _last
