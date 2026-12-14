@@ -511,6 +511,22 @@
         "type": "github"
       }
     },
+    "hs-notmuch": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797903761,
+        "narHash": "sha256-RB4t4fM6IsWIr6SM2m/HdGSmJjHx5E8iQRIGppZts7s=",
+        "owner": "purebred-mua",
+        "repo": "hs-notmuch",
+        "rev": "d940c5d3a1d682708d8b4517ca3eaacf0c4221ef",
+        "type": "github"
+      },
+      "original": {
+        "owner": "purebred-mua",
+        "repo": "hs-notmuch",
+        "type": "github"
+      }
+    },
     "hyper-linux": {
       "inputs": {
         "nixpkgs": [
@@ -714,6 +730,7 @@
       "inputs": {
         "flake-compat": "flake-compat",
         "haskellNix": "haskellNix",
+        "hs-notmuch": "hs-notmuch",
         "nixpkgs": [
           "haskellNix",
           "nixpkgs-unstable"

@@ -118,11 +118,12 @@ module Purebred.UI.Actions (
 
   -- * API
   , runSearch
+  , listLengthNotifier
   , initialCompose
   ) where
 
 import qualified Brick
-import Brick.BChan (writeBChan)
+import Brick.BChan (BChan, writeBChan)
 import qualified Brick.Focus as Brick
 import qualified Brick.Types as T
 import qualified Brick.Widgets.Edit as E
@@ -145,14 +146,18 @@ import Data.List (union)
 import qualified Data.Vector as Vector
 import Prelude hiding (readFile, unlines)
 import Data.Maybe (fromMaybe)
-import Data.Foldable (fold, toList)
+import Data.Foldable (fold, toList, traverse_)
 import Data.Functor.Identity (Identity(..))
 import Control.Lens
        (_Just, to, at, ix, _1, _2, toListOf, traversed,
         filtered, set, over, preview, view, views, (&), firstOf, non, Traversal',
         Getting, Lens', folded, assign, modifying, preuse, use, uses
   )
-import Control.Concurrent (forkIO)
+import Control.Concurrent (ThreadId, forkIO, killThread)
+import Control.Concurrent.STM
+  ( atomically, newEmptyTMVarIO, newTVarIO, readTVar
+  , takeTMVar, tryPutTMVar, writeTVar
+  )
 import qualified Control.Concurrent.Async as Async
 import Control.Monad (unless, when, void, (>=>))
 import Control.Monad.Reader (runReaderT)
@@ -1116,7 +1121,7 @@ displayThreadMails =
             >>= either showError (\vec -> do
               let vec' = fmap (False,) vec
               modifying (asThreadsView . miMails . listList) (L.listReplace vec' Nothing)
-              assign (asThreadsView . miMails . listLength) (Just (length vec')) )
+              assign (asThreadsView . miMails . listLength) (Just (Exact (length vec'))) )
     }
 
 setUnread :: Action 'ViewMail 'ScrollingMailView ()
@@ -1524,27 +1529,59 @@ applySearch = do
 runSearch :: (MonadIO m, MonadState AppState m) => T.Text -> m ()
 runSearch searchterms = do
   server <- use storageServer
-  r <- runExceptT (Purebred.Storage.Client.getThreads searchterms server)
+  nextGen <- uses (asThreadsView . miListOfThreadsGeneration) nextGeneration
+  chan <- use bChan
+  strategy <- use (asConfig . confNotmuch . nmThreadLoadStrategy)
+  oldNotifier <- use (asThreadsView . miListNotifier)
+  (notify, notifier) <- liftIO $ listLengthNotifier chan nextGen
+  r <- runExceptT   (Purebred.Storage.Client.getThreads
+    strategy notify searchterms server)
   case r of
-    Left e -> showError e
+    Left e -> do
+      liftIO $ killThread notifier
+      showError e
     Right threads -> do
+      liftIO $ traverse_ killThread oldNotifier
+      assign (asThreadsView . miListNotifier) (Just notifier)
       liftIO getCurrentTime >>= assign asLocalTime
-      notifyNumThreads threads
+      assign (asThreadsView . miListOfThreadsGeneration) nextGen
       modifying (asThreadsView . miListOfThreads) (L.listReplace (fmap (False,) threads) (Just 0))
       assign (asThreadsView . miThreads . listLength) Nothing
 
--- | Fork a thread to compute the length of the container and send a
--- NotifyNumThreads event.  'seq' ensures that the work is actually
--- done by the spawned thread.  Increments the generation and updates
--- the 'AppState' with it.
-notifyNumThreads :: (MonadState AppState m, MonadIO m, Foldable t) => t a -> m ()
-notifyNumThreads l = do
-  nextGen <- uses (asThreadsView . miListOfThreadsGeneration) nextGeneration
-  chan <- use bChan
-  void . liftIO . forkIO $
-    let len = length l
-    in len `seq` writeBChan chan (NotifyNumThreads len nextGen)
-  assign (asThreadsView . miListOfThreadsGeneration) nextGen
+-- | Coalesce list-length reports behind one sender.
+--
+-- The Brick event channel is bounded.  A fork per chunk would leave one
+-- blocked thread per report when the UI is forcing a large lazy list.
+listLengthNotifier
+  :: BChan PurebredEvent
+  -> Generation
+  -> IO (ListLength -> IO (), ThreadId)
+listLengthNotifier chan generation = do
+  latest <- newTVarIO Nothing
+  wake <- newEmptyTMVarIO
+  tid <- forkIO $ sendLatest latest wake
+  pure
+    ( \new -> atomically $ do
+        old <- readTVar latest
+        let merged = Just $ maybe new (\n -> mergeListLength (Just n) new) old
+        writeTVar latest merged
+        void $ tryPutTMVar wake ()
+    , tid
+    )
+  where
+    sendLatest latest wake = do
+      current <- atomically $ do
+        takeTMVar wake
+        n <- readTVar latest
+        writeTVar latest Nothing
+        pure n
+      case current of
+        Nothing -> sendLatest latest wake
+        Just n -> do
+          writeBChan chan (NotifyNumThreads n generation)
+          case n of
+            Exact _ -> pure ()
+            AtLeast _ -> sendLatest latest wake
 
 -- | Operate over either toggled or a single selected list item
 --

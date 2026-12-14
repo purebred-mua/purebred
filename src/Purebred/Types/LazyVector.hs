@@ -100,6 +100,9 @@ splitAt i (V chunks) = case chunks of
 type instance Index (V a) = Int
 type instance IxValue (V a) = a
 
+instance Each (V a) (V b) a b where
+  each = traversed
+
 instance Ixed (V a) where
   ix n = splitIso (n + 1) . _1 . _VIso . _last . _last
     where

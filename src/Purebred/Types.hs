@@ -46,6 +46,7 @@ module Purebred.Types
   , miListOfMails
   , miListOfThreads
   , miListOfThreadsGeneration
+  , miListNotifier
   , miSearchThreadsEditor
   , miMailTagsEditor
   , miThreadTagsEditor
@@ -140,8 +141,10 @@ module Purebred.Types
 
     -- ** Notmuch Configuration
   , NotmuchSettings(..)
+  , ThreadLoadStrategy(..)
   , nmSearch
   , nmDatabase
+  , nmThreadLoadStrategy
   , nmNewTag
   , nmDraftTag
   , nmSentTag
@@ -281,17 +284,17 @@ import Purebred.UI.Widgets (StatefulEditor)
 -- handle the @Nothing@ case.
 --
 -- For strict lists (e.g. Vector-based) the length can be recorded when
--- constructed.  For lazy lists, it could be left empty, or a thread
--- could be spawned to compute the length in the background and update
--- the value when the length is known.
+-- constructed.  For lazy lists, it is left empty and updated as chunks
+-- are loaded: 'AtLeast' while more may follow, 'Exact' once the end
+-- has been reached.
 --
-data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe Int)
+data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe ListLength)
 
 listList :: Lens' (ListWithLength t a) (L.GenericList Name t a)
 listList f (ListWithLength a b) = (\a' -> ListWithLength a' b) <$> f a
 {-# ANN listList ("HLint: ignore Avoid lambda using `infix`" :: String) #-}
 
-listLength :: Lens' (ListWithLength t a) (Maybe Int)
+listLength :: Lens' (ListWithLength t a) (Maybe ListLength)
 listLength f (ListWithLength a b) = (\b' -> ListWithLength a b') <$> f b
 
 
@@ -302,6 +305,7 @@ data ThreadsView = ThreadsView
     { _miListOfMails  :: ListWithLength V.Vector (Toggleable NotmuchMail)
     , _miListOfThreads :: ListWithLength Items (Toggleable NotmuchThread)
     , _miListOfThreadsGeneration :: Generation
+    , _miListNotifier :: Maybe ThreadId
     , _miSearchThreadsEditor :: HB.Widget Name PurebredEvent
     , _miMailTagsEditor :: E.Editor T.Text Name
     , _miThreadTagsEditor :: E.Editor T.Text Name
@@ -323,6 +327,9 @@ miListOfThreads = miThreads . listList
 miListOfThreadsGeneration :: Lens' ThreadsView Generation
 miListOfThreadsGeneration =
   lens _miListOfThreadsGeneration (\s b -> s { _miListOfThreadsGeneration = b })
+
+miListNotifier :: Lens' ThreadsView (Maybe ThreadId)
+miListNotifier = lens _miListNotifier (\s n -> s { _miListNotifier = n })
 
 miSearchThreadsEditor :: Lens' ThreadsView (HB.Widget Name PurebredEvent)
 miSearchThreadsEditor = lens _miSearchThreadsEditor (\m v -> m { _miSearchThreadsEditor = v})
@@ -421,6 +428,8 @@ data NotmuchSettings =
   NotmuchSettings
     { _nmSearch :: T.Text -- ^ The default query used on startup.
     , _nmDatabase :: FilePath -- ^ The 'FilePath' to the database.
+    , _nmThreadLoadStrategy :: ThreadLoadStrategy
+    -- ^ Whether thread search results are eager or lazily chunked.
     , _nmNewTag :: Tag -- ^ The 'Tag' indicating a new mail or thread.
     , _nmDraftTag :: Tag -- ^ The 'Tag' to attach mails during composition when saved as drafts.
     , _nmSentTag :: Tag -- ^ The 'Tag' to attach to mails once successfully sent.
@@ -431,11 +440,20 @@ data NotmuchSettings =
     }
   deriving (Generic, NFData)
 
+data ThreadLoadStrategy
+  = Eager -- ^ Load the complete stable result before showing it.
+  | Lazy  -- ^ Load 128-thread chunks from a retained read-only cursor.
+  deriving (Eq, Generic, NFData, Show)
+
 nmSearch :: Lens' NotmuchSettings T.Text
 nmSearch = lens _nmSearch (\nm x -> nm { _nmSearch = x })
 
 nmDatabase :: Lens' NotmuchSettings FilePath
 nmDatabase = lens _nmDatabase (\nm x -> nm { _nmDatabase = x })
+
+nmThreadLoadStrategy :: Lens' NotmuchSettings ThreadLoadStrategy
+nmThreadLoadStrategy =
+  lens _nmThreadLoadStrategy (\nm x -> nm { _nmThreadLoadStrategy = x })
 
 nmNewTag :: Lens' NotmuchSettings Tag
 nmNewTag = lens _nmNewTag (\nm x -> nm { _nmNewTag = x })

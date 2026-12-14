@@ -150,10 +150,14 @@ currentItemW :: ListWithLength t e -> Widget n
 currentItemW (ListWithLength l len) = str $
   maybe
     "No items"
-    (\i -> "Item " <> show (i + 1) <> " of " <> maybe "?" show len)
+    (\i -> "Item " <> show (i + 1) <> " of " <> maybe "?" showLength len)
     (view L.listSelectedL l)
+
+showLength :: ListLength -> String
+showLength (Exact n) = show n
+showLength (AtLeast n) = show n <> "+"
 
 -- | Convenience function for promoting a brick list to a 'ListWithLength',
 -- using 'length' on the underlying list.
 lwl :: (Foldable t) => L.GenericList Name t e -> ListWithLength t e
-lwl l = ListWithLength l (views L.listElementsL (Just . length) l)
+lwl l = ListWithLength l (views L.listElementsL (Just . Exact . length) l)

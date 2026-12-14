@@ -83,6 +83,10 @@ needsMargin margin index currentSelectedIndex (Just itemCount) =
   index == min (itemCount - 1) (currentSelectedIndex + margin) -- bottom
   || index == max 0 (currentSelectedIndex - margin) -- top
 
+listLengthCount :: ListLength -> Int
+listLengthCount (Exact n) = n
+listLengthCount (AtLeast n) = n
+
 listDrawMail :: AppState -> Int -> Bool -> Toggleable NotmuchMail -> Widget Name
 listDrawMail s index sel (toggled, a) =
     let widget = hBox
@@ -100,7 +104,8 @@ listDrawMail s index sel (toggled, a) =
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
         curSelectedIndex = maybe 0 id (view (asThreadsView . miListOfMails . L.listSelectedL) s)
-        ll = view (asThreadsView . miMails . listLength) s
+        ll = fmap listLengthCount $
+          view (asThreadsView . miMails . listLength) s
         widget' = if needsMargin defaultMargin index curSelectedIndex ll then visible widget else widget
     in withAttr (renderListAttr a s sel toggled) widget'
 
@@ -120,7 +125,8 @@ listDrawThread s foc index sel (toggled, a) =
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
         curSelectedIndex = maybe 0 id (view (asThreadsView . miListOfThreads . L.listSelectedL) s)
-        ll = view (asThreadsView . miThreads . listLength) s
+        ll = fmap listLengthCount $
+          view (asThreadsView . miThreads . listLength) s
         widget' = if needsMargin defaultMargin index curSelectedIndex ll then visible widget else widget
     in withAttr (renderListAttr a s sel toggled)
        . (if sel && foc then putCursor ListOfMails (Location (0, 0)) else id) $

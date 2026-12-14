@@ -23,8 +23,9 @@ module Purebred.UI.App
   , initialViews
   ) where
 
-import Control.Lens (assign, use, view)
+import Control.Lens (assign, modifying, use, view)
 import Control.Monad (when)
+import Control.Concurrent.STM (TMVar, readTVarIO, writeTVar, newTVarIO, tryTakeTMVar, putTMVar, newEmptyTMVarIO)
 import Control.Monad.State (get, gets, execStateT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Control.Concurrent.Async as Async
@@ -35,12 +36,14 @@ import Data.Time.Clock (UTCTime(..))
 import Data.Time.Calendar (fromGregorian)
 import Data.Proxy
 import qualified Data.Text
+import System.Console.Haskeline (InputT, getInputLineWithInitial)
+import GHC.Conc (TVar, atomically)
 
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
   , emptyWidget, showFirstCursor, vBox, vLimit, txt, padAll
   )
-import Brick.BChan (BChan)
+import Brick.BChan (BChan, writeBChan)
 import Brick.Focus (focusRing)
 import qualified Brick.Types as T
 import qualified Brick.Widgets.Edit as E
@@ -213,7 +216,7 @@ appEvent appev@(AppEvent ev) = case ev of
   NotifyNumThreads n gen -> do
     curGen <- use (asThreadsView . miListOfThreadsGeneration)
     when (gen == curGen) $
-      assign (asThreadsView . miThreads . listLength) (Just n)
+      modifying (asThreadsView . miThreads . listLength) (Just . (`mergeListLength` n))
   NotifyNewMailArrived n -> assign (asThreadsView . miNewMail) n
   InputValidated threadId err -> do
     current <- use (asAsync . aValidation)
@@ -256,9 +259,10 @@ initialState conf chan server sink widgets = do
     searchterms = view (confNotmuch . nmSearch) conf
     mi =
         ThreadsView
-            (ListWithLength (L.list ListOfMails mempty 1) (Just 0))
-            (ListWithLength (L.list ListOfThreads mempty 1) (Just 0))
+            (ListWithLength (L.list ListOfMails mempty 1) (Just (Exact 0)))
+            (ListWithLength (L.list ListOfThreads mempty 1) (Just (Exact 0)))
             firstGeneration
+            Nothing
             (view hwSearch widgets)
             (E.editorText ManageMailTagsEditor Nothing "")
             (E.editorText ManageThreadTagsEditor Nothing "")

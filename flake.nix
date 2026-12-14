@@ -15,6 +15,10 @@
       url = "github:purebred-mua/purebred-icu";
       flake = false;
     };
+    hs-notmuch = {
+      url = "github:purebred-mua/hs-notmuch";
+      flake = false;
+    };
   };
 
   nixConfig = {
@@ -28,7 +32,7 @@
     ];
   };
 
-  outputs = { self, nixpkgs, utils, flake-compat, haskellNix, purebred-icu }:
+  outputs = { self, nixpkgs, utils, flake-compat, haskellNix, purebred-icu, hs-notmuch }:
   utils.lib.eachSystem ["x86_64-linux"] (system:
   let
     overlays = [
@@ -38,9 +42,11 @@
           src = ./.;
           compiler-nix-name = "ghc9124";
 
-          # Add the external purebred-icu package to the cabal plan.
+          # Add external comparison-branch packages to the cabal plan.
           cabalProjectLocal = ''
-            packages: ${purebred-icu}
+            packages:
+              ${purebred-icu}
+              ${hs-notmuch}
           '';
         };
       })
