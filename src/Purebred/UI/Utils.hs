@@ -21,12 +21,30 @@ module Purebred.UI.Utils
   ( titleize
   , Titleize
   , safeLast
+  , sanitiseLine
   ) where
 
+import Data.Char (GeneralCategory(Format), generalCategory)
 import Data.Text (Text, pack)
+import qualified Data.Text as T
 
 import Purebred.Types
+import Purebred.Types.IFC (sanitiseText)
 
+
+-- | Make untrusted text safe for a single display row without changing
+-- the underlying header, tag or filename. Unicode format characters
+-- (including bidi controls and zero-width joiners) become U+FFFD.
+sanitiseLine :: Text -> Text
+sanitiseLine = sanitiseText . T.map subst . T.replace "\r\n" "\n"
+  where
+    subst '\r' = ' '
+    subst '\n' = ' '
+    -- Format characters are not covered by isControl, and terminals and
+    -- Vty can disagree about their width or text-reordering effects.
+    subst c
+      | generalCategory c == Format = '\xfffd'
+      | otherwise = c
 
 -- | Show a descriptive name
 --

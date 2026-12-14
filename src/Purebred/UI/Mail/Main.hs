@@ -43,6 +43,7 @@ import Purebred.UI.Attr
   ( headerKeyAttr, headerValueAttr, mailViewAttr, listSelectedAttr
   , listAttr)
 import Purebred.UI.Draw.Main (attachmentsHeader)
+import Purebred.UI.Utils (sanitiseLine)
 import Purebred.UI.Views (focusedViewWidget)
 
 -- | Instead of using the entire rendering area to show the email, we still show
@@ -78,8 +79,8 @@ messageToMailView s msg =
     headerToWidget :: (CI.CI B.ByteString, B.ByteString) -> Widget Name
     headerToWidget (k, v) =
       withAttr headerKeyAttr $
-        txt (decodeLenient (CI.original k) <> ": ")
-        <+> withAttr headerValueAttr (txtWrap (decodeEncodedWords charsets v))
+        txt (sanitiseLine (decodeLenient (CI.original k)) <> ": ")
+        <+> withAttr headerValueAttr (txtWrap (sanitiseLine (decodeEncodedWords charsets v)))
 
     headerWidgets = headerToWidget <$> filteredHeaders
     bodyWidget = padTop (Pad 1) body'
@@ -104,7 +105,7 @@ renderPart charsets selected hds =
       attachmentType = txt (if isAttachment hds then "A" else "I")
       widg = hBox
         [ padLeftRight 1 attachmentType
-        , padRight Max (txt pFilename)
-        , txt pType
+        , padRight Max (txt (sanitiseLine pFilename))
+        , txt (sanitiseLine pType)
         ]
   in withAttr listItemAttr widg

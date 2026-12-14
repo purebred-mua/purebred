@@ -179,6 +179,7 @@ test-suite unit
                      , TestTagParser
                      , TestAddressBook
                      , TestHaskeline
+                     , TestRendering
                      , LazyVector
   build-depends:       purebred
                      , async
@@ -193,6 +194,7 @@ test-suite unit
                      , vty
                      , tasty-quickcheck
                      , quickcheck-instances
+                     , containers
                      , bytestring
                      , text
                      , lens

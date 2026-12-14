@@ -44,6 +44,7 @@ import Purebred.UI.Attr
   ( listAttr, listStateNewmailAttr, listStateSelectedAttr
   , listStateToggledAttr, mailAuthorsAttr, mailTagAttr )
 import Purebred.UI.Draw.Main (fillLine)
+import Purebred.UI.Utils (sanitiseLine)
 import Purebred.UI.Views (focusedViewWidget)
 
 renderListOfThreads :: AppState -> Widget Name
@@ -82,7 +83,7 @@ listDrawMail s sel (toggled, a) =
           , renderTagsWidget'
               (tagsAttr a s sel toggled) (view mailTags a)
               (view nmNewTag (notmuchConfig s)) tagReplacements
-          , padLeft (Pad 1) $ txt (view mailSubject a)
+          , padLeft (Pad 1) $ txt (sanitiseLine $ view mailSubject a)
           , fillLine
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
@@ -99,7 +100,7 @@ listDrawThread s foc sel (toggled, a) =
           , renderTagsWidget'
               (tagsAttr a s sel toggled) (view thTags a)
               (view nmNewTag (notmuchConfig s)) tagReplacements
-          , padLeft (Pad 1) $ txt (view thSubject a)
+          , padLeft (Pad 1) $ txt (sanitiseLine $ view thSubject a)
           , fillLine
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
@@ -142,7 +143,7 @@ formatDate mail now =
 
 renderAuthors :: AttrName -> T.Text -> Widget Name
 renderAuthors attr authors =
-    withAttr attr $ txt authors <+> fillLine
+    withAttr attr $ txt (sanitiseLine authors) <+> fillLine
 
 renderTagsWidget' :: AttrName -> [Tag] -> Tag -> M.Map T.Text T.Text -> Widget Name
 renderTagsWidget' baseattr tgs ignored replacements =
@@ -153,10 +154,10 @@ renderTagsWidget' baseattr tgs ignored replacements =
       lr = discrim <$> filter (/= ignored) tgs
       replaced = case mapMaybe (either Just (const Nothing)) lr of
         [] -> emptyWidget
-        l -> pad $ txt $ T.concat l
+        l -> pad $ txt $ sanitiseLine $ T.concat l
       ordinaries = mapMaybe (either (const Nothing) Just) lr
       pad = padLeft (Pad 1)
-      renderOrdinary tag = pad $ withAttr (toAttrName baseattr tag) $ txt tag
+      renderOrdinary tag = pad $ withAttr (toAttrName baseattr tag) $ txt (sanitiseLine tag)
     in vLimit 1 $ hBox $ replaced : fmap renderOrdinary ordinaries
 
 toAttrName :: AttrName -> T.Text -> AttrName

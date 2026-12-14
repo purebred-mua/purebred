@@ -33,6 +33,16 @@ communication is the key here rather than hacking away.
   tainted, indicating that it must be sanitised before use.
   (The test suite is excepted from this policy.)
 
+- Render untrusted single-line fields (headers, authors, tags and attachment
+  filenames) through `Purebred.UI.Utils.sanitiseLine`. This prevents control
+  characters and embedded line breaks from disrupting terminal rendering.
+  Sanitise only the display value; retain the original data for mail and tag
+  operations. Unicode format characters (including bidi controls, zero-width
+  spaces and joiners) are displayed as U+FFFD: they are not classified as control
+  characters by `Data.Char.isControl` and can disrupt terminal layout. This also
+  makes joiners in legitimate names and emoji sequences visible in these fields.
+  Other Unicode text, including wide characters and combining marks, is preserved.
+
 ## How to profile
 
 Profiling Purebred is perhaps not as obvious as profiling other
