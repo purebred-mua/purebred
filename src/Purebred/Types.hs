@@ -140,8 +140,10 @@ module Purebred.Types
 
     -- ** Notmuch Configuration
   , NotmuchSettings(..)
+  , ThreadLoadStrategy(..)
   , nmSearch
   , nmDatabase
+  , nmThreadLoadStrategy
   , nmNewTag
   , nmDraftTag
   , nmSentTag
@@ -289,17 +291,17 @@ import Purebred.UI.Widgets (StatefulEditor)
 -- handle the @Nothing@ case.
 --
 -- For strict lists (e.g. Vector-based) the length can be recorded when
--- constructed.  For lazy lists, it could be left empty, or a thread
--- could be spawned to compute the length in the background and update
--- the value when the length is known.
+-- constructed.  For lazy lists, it is left empty and updated as chunks
+-- are loaded: 'AtLeast' while more may follow, 'Exact' once the end
+-- has been reached.
 --
-data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe Int)
+data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe ListLength)
 
 listList :: Lens' (ListWithLength t a) (L.GenericList Name t a)
 listList f (ListWithLength a b) = (\a' -> ListWithLength a' b) <$> f a
 {-# ANN listList ("HLint: ignore Avoid lambda using `infix`" :: String) #-}
 
-listLength :: Lens' (ListWithLength t a) (Maybe Int)
+listLength :: Lens' (ListWithLength t a) (Maybe ListLength)
 listLength f (ListWithLength a b) = (\b' -> ListWithLength a b') <$> f b
 
 
@@ -429,6 +431,8 @@ data NotmuchSettings =
   NotmuchSettings
     { _nmSearch :: T.Text -- ^ The default query used on startup.
     , _nmDatabase :: FilePath -- ^ The 'FilePath' to the database.
+    , _nmThreadLoadStrategy :: ThreadLoadStrategy
+    -- ^ How lazy thread results are loaded.
     , _nmNewTag :: Tag -- ^ The 'Tag' indicating a new mail or thread.
     , _nmDraftTag :: Tag -- ^ The 'Tag' to attach mails during composition when saved as drafts.
     , _nmSentTag :: Tag -- ^ The 'Tag' to attach to mails once successfully sent.
@@ -439,11 +443,22 @@ data NotmuchSettings =
     }
   deriving (Generic, NFData)
 
+data ThreadLoadStrategy
+  = Eager
+  -- ^ Materialize complete thread records before returning.
+  | Requery
+  -- ^ Rerun the query as chunks are requested. Results may change.
+  deriving (Eq, Generic, NFData, Show)
+
 nmSearch :: Lens' NotmuchSettings T.Text
 nmSearch = lens _nmSearch (\nm x -> nm { _nmSearch = x })
 
 nmDatabase :: Lens' NotmuchSettings FilePath
 nmDatabase = lens _nmDatabase (\nm x -> nm { _nmDatabase = x })
+
+nmThreadLoadStrategy :: Lens' NotmuchSettings ThreadLoadStrategy
+nmThreadLoadStrategy =
+  lens _nmThreadLoadStrategy (\nm x -> nm { _nmThreadLoadStrategy = x })
 
 nmNewTag :: Lens' NotmuchSettings Tag
 nmNewTag = lens _nmNewTag (\nm x -> nm { _nmNewTag = x })

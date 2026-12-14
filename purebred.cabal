@@ -45,10 +45,6 @@ source-repository head
   type: git
   location: https://github.com/purebred-mua/purebred.git
 
-flag with_lazyvector
-  description: Enables lazy loading of the thread listing (see issue #284 before enabling).
-  default: False
-
 common common
   default-language: GHC2021
   ghc-options:
@@ -82,6 +78,8 @@ library
                      , Purebred.Plugin.TweakConfig
                      , Purebred.Storage.Mail
                      , Purebred.Storage.Tags
+                     , Purebred.Storage.Client
+                     , Purebred.Storage.Server
                      , Purebred.Storage.AddressBook
                      , Purebred.Storage.AddressBook.MuttAliasFile
                      , Purebred.System
@@ -124,8 +122,6 @@ library
                      , Purebred.Version
                      , Brick.Haskeline
   other-modules:       Paths_purebred
-                     , Purebred.Storage.Client
-                     , Purebred.Storage.Server
                      , Purebred.Types.IFC
                      , Purebred.Types.Items
                      , Purebred.Types.String
@@ -166,9 +162,6 @@ library
                      , haskeline >= 0.8.5.0
                      , transformers
 
-  if flag(with_lazyvector)
-    cpp-options: -DLAZYVECTOR
-
 executable purebred
   import: common
   hs-source-dirs:      app
@@ -180,6 +173,7 @@ test-suite unit
   import: common
   type:                exitcode-stdio-1.0
   hs-source-dirs:      test
+  ghc-options:         -threaded
   main-is:             Main.hs
   other-modules:       TestMail
                      , TestActions
@@ -207,6 +201,24 @@ test-suite unit
                      , notmuch
                      , time
                      , vector
+
+test-suite regression
+  import: common
+  type:                exitcode-stdio-1.0
+  hs-source-dirs:      test
+  ghc-options:         -threaded -with-rtsopts=-N4
+  main-is:             TestRegression.hs
+  other-modules:       Regression.Storage
+  build-depends:       purebred
+                     , async
+                     , directory
+                     , filepath
+                     , mtl
+                     , process
+                     , tasty
+                     , tasty-hunit
+                     , temporary
+                     , notmuch
 
 test-suite uat
   import: common

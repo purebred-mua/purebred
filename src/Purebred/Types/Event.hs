@@ -23,6 +23,8 @@ Event types and optics for Purebred.
 module Purebred.Types.Event
   (
     PurebredEvent(..)
+  , ListLength(..)
+  , mergeListLength
 
   , Generation
   , firstGeneration
@@ -60,13 +62,27 @@ firstGeneration = Generation 0
 nextGeneration :: Generation -> Generation
 nextGeneration (Generation n) = Generation (succ n)
 
+-- | The length of a list that may only be partially loaded.
+data ListLength
+  = Exact Int    -- ^ the whole list has been loaded
+  | AtLeast Int  -- ^ more items may follow
+  deriving (Eq, Show)
+
+-- | Combine the current length with a newly reported one.  Reports
+-- may arrive out of order, so the length never shrinks and an
+-- 'Exact' length is final.
+mergeListLength :: Maybe ListLength -> ListLength -> ListLength
+mergeListLength (Just old@(Exact _)) _ = old
+mergeListLength (Just (AtLeast m)) (AtLeast n) = AtLeast (max m n)
+mergeListLength _ new = new
+
 -- | Purebred event type.  In the future we can abstract this over
 -- a custom event type to allow plugins to define their own events.
 -- But I've YAGNI'd it for now because it will require an event
 -- type parameter on 'AppState', which will be a noisy change.
 --
 data PurebredEvent
-  = NotifyNumThreads Int Generation
+  = NotifyNumThreads ListLength Generation
   | NotifyNewMailArrived Int
   | AttachmentProcessFinished Generation (Either Error ())
   | FromHBWidget (HB.ToBrick Name)
