@@ -1,5 +1,5 @@
 -- This file is part of purebred
--- Copyright (C) 2017-2021 Róman Joost and Fraser Tweedale
+-- Copyright (C) 2017-2026 Róman Joost and Fraser Tweedale
 --
 -- purebred is free software: you can redistribute it and/or modify
 -- it under the terms of the GNU Affero General Public License as published by
@@ -23,7 +23,7 @@ module Purebred.UI.App
   , initialViews
   ) where
 
-import Control.Lens (assign, use, view)
+import Control.Lens (assign, modifying, use, view)
 import Control.Monad (when)
 import Control.Monad.State (get, gets, execStateT)
 import Control.Monad.IO.Class (liftIO)
@@ -35,6 +35,7 @@ import Data.Time.Clock (UTCTime(..))
 import Data.Time.Calendar (fromGregorian)
 import Data.Proxy
 import qualified Data.Text
+-- Haskeline integrations are imported through Brick.Haskeline.
 
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
@@ -213,7 +214,7 @@ appEvent appev@(AppEvent ev) = case ev of
   NotifyNumThreads n gen -> do
     curGen <- use (asThreadsView . miListOfThreadsGeneration)
     when (gen == curGen) $
-      assign (asThreadsView . miThreads . listLength) (Just n)
+      modifying (asThreadsView . miThreads . listLength) (Just . (`mergeListLength` n))
   NotifyNewMailArrived n -> assign (asThreadsView . miNewMail) n
   InputValidated threadId err -> do
     current <- use (asAsync . aValidation)
@@ -256,9 +257,10 @@ initialState conf chan server sink widgets = do
     searchterms = view (confNotmuch . nmSearch) conf
     mi =
         ThreadsView
-            (ListWithLength (L.list ListOfMails mempty 1) (Just 0))
-            (ListWithLength (L.list ListOfThreads mempty 1) (Just 0))
+            (ListWithLength (L.list ListOfMails mempty 1) (Just (Exact 0)))
+            (ListWithLength (L.list ListOfThreads mempty 1) (Just (Exact 0)))
             firstGeneration
+            Nothing
             (view hwSearch widgets)
             (E.editorText ManageMailTagsEditor Nothing "")
             (E.editorText ManageThreadTagsEditor Nothing "")

@@ -15,6 +15,10 @@
       url = "github:purebred-mua/purebred-icu";
       flake = false;
     };
+    hs-notmuch-0-3-3 = {
+      url = "https://hackage.haskell.org/package/notmuch-0.3.3/notmuch-0.3.3.tar.gz";
+      flake = false;
+    };
   };
 
   nixConfig = {
@@ -28,7 +32,8 @@
     ];
   };
 
-  outputs = { self, nixpkgs, utils, flake-compat, haskellNix, purebred-icu }:
+  outputs =
+    { self, nixpkgs, utils, flake-compat, haskellNix, purebred-icu, hs-notmuch-0-3-3 }:
   utils.lib.eachSystem ["x86_64-linux"] (system:
   let
     overlays = [
@@ -38,9 +43,11 @@
           src = ./.;
           compiler-nix-name = "ghc9124";
 
-          # Add the external purebred-icu package to the cabal plan.
+          # Add external packages not yet represented by hackage.nix.
           cabalProjectLocal = ''
-            packages: ${purebred-icu}
+            packages:
+              ${purebred-icu}
+              ${hs-notmuch-0-3-3}
           '';
         };
       })
