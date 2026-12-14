@@ -22,6 +22,7 @@ module Purebred.Storage.Server
     Server
   , startServer
   , enqueue
+  , retainDatabase
   , Command(Command)
   , ResultBox
   ) where
@@ -30,10 +31,13 @@ import Control.Concurrent (ThreadId, forkOS)
 import Control.Concurrent.STM
   ( atomically, orElse, retry
   , TMVar, newEmptyTMVar, readTMVar, tryPutTMVar
+  , TVar, newTVarIO, readTVarIO, modifyTVar'
   , newTQueue, readTQueue, writeTQueue
   )
+import Control.Monad (when)
 import Control.Monad.Except (ExceptT, runExceptT)
 import Data.Foldable (traverse_)
+import Data.IORef (atomicModifyIORef', newIORef)
 
 import Control.Concurrent.STM.Delay
 
@@ -44,11 +48,25 @@ import Purebred.Types.Error (Error)
 -- Right now we don't use the ThreadId for anything.
 -- But later it may be useful e.g. to detect if the server
 -- thread has crashed and restart it.
-data Server = Server ThreadId (Command -> IO ())
+data Server = Server ThreadId (Command -> IO ()) (TVar Int)
 
 -- | Enqueue a command
 enqueue :: Server -> Command -> IO ()
-enqueue (Server _tid sink) = sink
+enqueue (Server _tid sink _) = sink
+
+-- | Prevent the server from closing its database handle (due to
+-- the idle timeout) until the returned release action is run.
+-- Needed by anything that keeps using objects derived from the
+-- handle after a command finishes (e.g. a lazy result cursor);
+-- otherwise the next command would open a second handle while the
+-- first is still alive.  The release action is idempotent.
+retainDatabase :: Server -> IO (IO ())
+retainDatabase (Server _ _ retained) = do
+  atomically $ modifyTVar' retained (+ 1)
+  released <- newIORef False
+  pure $ do
+    first <- atomicModifyIORef' released (\r -> (True, not r))
+    when first . atomically $ modifyTVar' retained (subtract 1)
 
 type ResultBox a = TMVar (Either Error a)
 
@@ -78,6 +96,7 @@ startServer dbpath = do
     ok <- newEmptyTMVar
     writeTQueue q (Open ok) -- enqueue an initial Open command
     pure (q, ok)
+  retained <- newTVarIO 0
 
   -- define the server loop
   let
@@ -89,13 +108,21 @@ startServer dbpath = do
           `orElse` maybe retry (fmap (const Close) . waitDelay . snd) mDb
 
       case (command, mDb) of
-        (Close, _) ->
-          -- Explicit close request.
-          -- Either there is no handle (nothing to do), or there is,
-          -- and we need to forget about it so it will be GC'd (and
-          -- closed by the finalizer).  We /could/ 'cancelDelay',
+        (Close, Just (db, _)) -> do
+          -- Close request (from the idle timeout).  If the handle is
+          -- still retained, keep it and start a new timer (a fired
+          -- Delay cannot be re-armed with 'updateDelay').
+          -- Otherwise we need to forget about it so it will be GC'd
+          -- (and closed by the finalizer).  We /could/ 'cancelDelay',
           -- but the 'Close' command almost certainly arose from the
           -- existing timeout, so don't bother.
+          n <- readTVarIO retained
+          if n > 0
+            then newDelay defaultTimeout >>= \delay' -> loop (Just (db, delay'))
+            else loop Nothing
+
+        (Close, Nothing) ->
+          -- No handle; nothing to do.
           loop Nothing
 
         (Open rbox, Just _) -> do
@@ -144,6 +171,6 @@ startServer dbpath = do
 
   -- await the 'ok' ResultBox.  If 'Right ()', replace () with
   -- the Server
-  let server = Server tid (atomically . writeTQueue q)
+  let server = Server tid (atomically . writeTQueue q) retained
   atomically . fmap (server <$) $ readTMVar ok
 

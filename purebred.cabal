@@ -44,10 +44,6 @@ source-repository head
   type: git
   location: https://github.com/purebred-mua/purebred.git
 
-flag with_lazyvector
-  description: Enables lazy loading of the thread listing (see issue #284 before enabling).
-  default: False
-
 common common
   default-language: GHC2021
   ghc-options:
@@ -164,9 +160,6 @@ library
                      , word-wrap
                      , haskeline >= 0.8.5.0
                      , transformers
-
-  if flag(with_lazyvector)
-    cpp-options: -DLAZYVECTOR
 
 executable purebred
   import: common

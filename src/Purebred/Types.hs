@@ -289,17 +289,17 @@ import Purebred.UI.Widgets (StatefulEditor)
 -- handle the @Nothing@ case.
 --
 -- For strict lists (e.g. Vector-based) the length can be recorded when
--- constructed.  For lazy lists, it could be left empty, or a thread
--- could be spawned to compute the length in the background and update
--- the value when the length is known.
+-- constructed.  For lazy lists, it is left empty and updated as chunks
+-- are loaded: 'AtLeast' while more may follow, 'Exact' once the end
+-- has been reached.
 --
-data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe Int)
+data ListWithLength t a = ListWithLength (L.GenericList Name t a) (Maybe ListLength)
 
 listList :: Lens' (ListWithLength t a) (L.GenericList Name t a)
 listList f (ListWithLength a b) = (\a' -> ListWithLength a' b) <$> f a
 {-# ANN listList ("HLint: ignore Avoid lambda using `infix`" :: String) #-}
 
-listLength :: Lens' (ListWithLength t a) (Maybe Int)
+listLength :: Lens' (ListWithLength t a) (Maybe ListLength)
 listLength f (ListWithLength a b) = (\b' -> ListWithLength a b') <$> f b
 
 

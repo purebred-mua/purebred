@@ -39,14 +39,16 @@ module Purebred.Storage.Client
   ) where
 
 import Control.Concurrent (ThreadId, forkIO)
+import Control.Exception (evaluate)
 import Control.Concurrent.STM (atomically , newEmptyTMVarIO, readTMVar)
 import Control.Lens (firstOf, folded, view)
 import Control.Monad ((<=<), void, when)
-import Control.Monad.Except (ExceptT, MonadError, liftEither, throwError)
+import Control.Monad.Except (ExceptT, MonadError, liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Foldable (toList)
 import Data.Function (on)
 import Data.Functor.Compose (Compose(..))
+import Data.IORef (IORef, newIORef, readIORef, writeIORef, mkWeakIORef)
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import qualified Data.Text as T
@@ -61,7 +63,7 @@ import Purebred.Storage.Server
 import Purebred.Storage.Tags (TagOp, tagItem, tags)
 import Purebred.System (tryIO)
 import Purebred.Types
-  (NotmuchThread(..), NotmuchMail(..), MailTagSnapshot(..), decodeLenient, mailId, thId)
+  (ListLength(..), NotmuchThread(..), NotmuchMail(..), MailTagSnapshot(..), decodeLenient, mailId, thId)
 import Purebred.Types.Error (Error(MessageNotFound, ThreadNotFound))
 import Purebred.Types.Items (Items, fromList)
 
@@ -148,14 +150,56 @@ countMessages expr = runCommand $ \db ->
 
 -- | Creates a vector of threads from a free-form search term
 --
-getThreads :: Call T.Text (Items NotmuchThread)
-getThreads expr = runCommand $ \db ->
-  Notmuch.query db (Notmuch.Bare $ T.unpack expr)
-    >>= Notmuch.threads
-    -- note: we use lazyTraverse and "chunked" construction, but
-    -- whether it will actually be lazy depends on the variant of
-    -- 'Items' in use.  For a Vector, it is strict and non-chunked.
-    >>= liftIO . fmap (fromList 128) . lazyTraverse threadToThread
+-- The result is lazy, but libnotmuch/Xapian/talloc are not thread
+-- safe, so the libnotmuch calls that produce each chunk must not
+-- run on whichever thread happens to force it.  The server keeps
+-- the thread iterator in a cursor; forcing a chunk sends a command
+-- asking the server to advance the cursor and convert the next
+-- threads to plain 'NotmuchThread' values.
+getThreads :: (ListLength -> IO ()) -> Call T.Text (Items NotmuchThread)
+getThreads notify expr server = do
+  (cursor, release) <- runCommand (\db -> do
+    ts <- Notmuch.query db (Notmuch.Bare $ T.unpack expr) >>= Notmuch.threads
+    liftIO $ do
+      cursor <- newIORef ts
+      -- keep the db handle open while the cursor is reachable
+      release <- retainDatabase server
+      _ <- mkWeakIORef cursor release
+      pure (cursor, release)) server
+  liftIO . fmap (fromList chunkSize) $ lazyChunks notify server cursor release 0
+
+chunkSize :: Int
+chunkSize = 128
+
+type Cursor = IORef [Notmuch.Thread Notmuch.RW]
+
+-- | Runs on the server thread.  Advances the cursor.  The flag is
+-- set when the cursor has no more threads.
+nextChunk
+  :: Cursor -> Notmuch.Database Notmuch.RW
+  -> ExceptT Error IO ([NotmuchThread], Bool)
+nextChunk cursor _db = liftIO $ do
+  (h, t) <- splitAt chunkSize <$> readIORef cursor
+  writeIORef cursor t
+  xs <- traverse threadToThread h
+  pure (xs, null t)
+
+-- | Lazily read the cursor chunk by chunk, reporting the number of
+-- threads loaded so far.  The reported length is exact once the
+-- cursor is exhausted.  On error the list ends and the length stays
+-- a lower bound.
+lazyChunks
+  :: (ListLength -> IO ()) -> Server -> Cursor -> IO () -> Int
+  -> IO [NotmuchThread]
+lazyChunks notify server cursor release n = unsafeInterleaveIO $
+  runExceptT (runCommand (nextChunk cursor) server) >>= \r -> case r of
+    Right (xs, done)
+      | done -> release *> notify (Exact (n + length xs)) *> pure xs
+      | otherwise -> do
+          let n' = n + length xs
+          notify (AtLeast n')
+          (xs ++) <$> lazyChunks notify server cursor release n'
+    Left _ -> release *> notify (AtLeast n) *> pure []
 
 threadToThread :: Notmuch.Thread a -> IO NotmuchThread
 threadToThread m = do
@@ -179,31 +223,43 @@ getThreadsByIds tids = runCommand $ \db -> do
 -- | Returns a vector of *all* messages belonging to a collection of threads
 --
 getThreadMessages :: (Traversable t) => Call (t NotmuchThread) (V.Vector NotmuchMail)
-getThreadMessages threads = runCommand $ \db -> do
-  msgs <- Compose  -- 'collapse' nested 't ([] a)'
-          <$> traverse (Notmuch.messages <=< getThread db . view thId) threads
-  mails <- traverse (liftIO . messageToMail) msgs
-  pure . V.fromList . toList $ mails
+getThreadMessages threads server = do
+  tids <- threadIds threads
+  flip runCommand server $ \db -> do
+    msgs <- Compose  -- 'collapse' nested 't ([] a)'
+            <$> traverse (Notmuch.messages <=< getThread db) tids
+    mails <- traverse (liftIO . messageToMail) msgs
+    pure . V.fromList . toList $ mails
+
+-- | Get the thread IDs /before/ entering the server thread.  A
+-- 'NotmuchThread' may be an unevaluated thunk of a lazily-loaded
+-- result chunk.  Forcing it inside a server command would send
+-- a command to the server from the server thread, which would
+-- then wait on itself forever.
+threadIds :: (MonadIO m, Traversable t) => t NotmuchThread -> m (t Notmuch.ThreadId)
+threadIds = liftIO . traverse (evaluate . view thId)
 
 -- | Tag every message in the threads using its existing handle, returning
 -- the before and after snapshots.
 threadTagModify
   :: (Traversable t)
   => Call2 [TagOp] (t NotmuchThread) (V.Vector (MailTagSnapshot, MailTagSnapshot))
-threadTagModify ops threads = runCommand $ \db -> do
-  msgs <- Compose
-          <$> traverse (Notmuch.messages <=< getThread db . view thId) threads
-  changes <- for msgs $ \msg -> do
-    before <- liftIO $
-      MailTagSnapshot
-        <$> Notmuch.messageId msg
-        <*> Notmuch.threadId msg
-        <*> Notmuch.tags msg
-    let after = tagItem ops before
-    when (((/=) `on` (S.fromList . view tags)) before after) $
-      Notmuch.messageSetTags (view tags after) msg
-    pure (before, after)
-  pure . V.fromList . toList $ changes
+threadTagModify ops threads server = do
+  tids <- threadIds threads
+  flip runCommand server $ \db -> do
+    msgs <- Compose
+            <$> traverse (Notmuch.messages <=< getThread db) tids
+    changes <- for msgs $ \msg -> do
+      before <- liftIO $
+        MailTagSnapshot
+          <$> Notmuch.messageId msg
+          <*> Notmuch.threadId msg
+          <*> Notmuch.tags msg
+      let after = tagItem ops before
+      when (((/=) `on` (S.fromList . view tags)) before after) $
+        Notmuch.messageSetTags (view tags after) msg
+      pure (before, after)
+    pure . V.fromList . toList $ changes
 
 messageToMail :: Notmuch.Message a mode -> IO NotmuchMail
 messageToMail m = do
@@ -240,10 +296,6 @@ unindexFilePath path = runCommand $ \db ->
 ---
 --- Helper functions
 ---
-
-lazyTraverse :: (a -> IO b) -> [a] -> IO [b]
-lazyTraverse f =
-  foldr (\x ys -> (:) <$> f x <*> unsafeInterleaveIO ys) (pure [])
 
 fixupWhitespace :: T.Text -> T.Text
 fixupWhitespace = T.map f . T.filter (/= '\n')
