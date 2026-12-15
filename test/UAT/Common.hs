@@ -47,7 +47,7 @@ import System.Directory
   ( copyFile, getCurrentDirectory, removeDirectoryRecursive
   )
 import Control.Monad.IO.Class (liftIO)
-import Control.Lens (Lens', lens)
+import Control.Lens (Lens', lens, view)
 import Control.Monad (void)
 import Control.Monad.State (MonadState)
 import Control.Monad.Reader (MonadIO, MonadReader, runReaderT)
@@ -92,7 +92,8 @@ envSessionName = lens _envSessionName (\s b -> s { _envSessionName = b })
 
 -- | Tear down a test session
 tearDown :: Env -> IO ()
-tearDown (Env confdir mdir _ _) = do
+tearDown env@(Env confdir mdir _ _) = do
+  _ <- runReaderT gracefullyExitApplication env
   removeDirectoryRecursive confdir
   removeDirectoryRecursive mdir
 
@@ -199,5 +200,19 @@ startApplication :: (MonadReader Env m, MonadIO m) => m ()
 startApplication = do
   srcdir <- liftIO getSourceDirectory
   tmuxSendKeys LiteralKeys ("cd " <> srcdir <> "\r")
-  tmuxSendKeys InterpretKeys "purebred\r"
+  -- start in a subshell so we can record the pid in order to
+  -- gracefully shut the application down
+  tmuxSendKeys LiteralKeys ("sh test" </> "UAT" </> "startApplication.sh\r")
   void $ waitForCondition (Substring "Purebred: Item") defaultRetries defaultBackoff
+
+gracefullyExitApplication :: (MonadReader Env m, MonadIO m) => m ()
+gracefullyExitApplication = do
+  confdir <- view envConfigDir
+  srcdir <- liftIO getSourceDirectory
+  liftIO $ runProcess_ $ proc "timeout"
+    [
+      "5s"
+    , "sh"
+    , srcdir </> "test" </> "UAT" </> "gracefulShutdownApplication.sh"
+    , confdir </> "purebred.pid"
+    ]
