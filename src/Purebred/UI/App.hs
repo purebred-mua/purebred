@@ -218,19 +218,19 @@ appEvent appev@(AppEvent ev) = case ev of
     when (gen == curGen) $
       assign (asThreadsView . miThreads . listLength) (Just n)
   NotifyNewMailArrived n -> assign (asThreadsView . miNewMail) n
-  InputValidated err -> do
-    allVisible <- gets (concat . visibleViewWidgets)
-    case err of
-      Just msg | view umContext msg `elem` allVisible -> do
-        -- Widget for this message is still visible, display
-        -- the message and clear the thread ID.
-        assign asUserMessage err
-        assign (asAsync . aValidation) Nothing
-      _ -> do
-        -- Either Nothing (no error), or widget for this message is
-        -- not visible.  Clear existing messages and thread states.
-        assign asUserMessage Nothing
-        assign (asAsync . aValidation) Nothing
+  InputValidated threadId err -> do
+    current <- use (asAsync . aValidation)
+    when (current == Just threadId) $ do
+      allVisible <- gets (concat . visibleViewWidgets)
+      case err of
+        Just msg | view umContext msg `elem` allVisible ->
+          -- Widget for this message is still visible, display the message.
+          assign asUserMessage err
+        _ ->
+          -- Either Nothing (no error), or widget for this message is
+          -- not visible.  Clear the existing message.
+          assign asUserMessage Nothing
+      assign (asAsync . aValidation) Nothing
 appEvent _ = pure ()
 
 initialViews :: Map.Map ViewName View

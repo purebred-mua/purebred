@@ -37,6 +37,7 @@ module Purebred.Types.Event
 import Control.Lens (Lens', lens, prism)
 import qualified Data.Text as T
 import Control.Exception (SomeException)
+import Control.Concurrent (ThreadId)
 
 import qualified Brick.Haskeline as HB
 import Purebred.Types.Error (Error)
@@ -71,7 +72,7 @@ data PurebredEvent
   | FromHBWidget (HB.ToBrick Name)
   | FromHaskeline T.Text
   | HaskelineDied (Either SomeException  ())
-  | InputValidated (Maybe UserMessage) -- ^ Event used for real time validation
+  | InputValidated ThreadId (Maybe UserMessage) -- ^ Event used for real time validation
 
 instance HB.HasHaskelineEvent Name PurebredEvent where
   _HaskelineEvent = prism FromHBWidget $ \case
