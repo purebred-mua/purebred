@@ -68,7 +68,7 @@ import Data.IMF.Text (mailboxList, addressList)
 import Purebred.Storage.Tags (parseTagOps)
 import Purebred.Types
 import Purebred.Types.Parser.Text (niceEndOfInput)
-import Purebred.UI.Validation (dispatchValidation)
+import Purebred.UI.Validation (cancelValidation, dispatchValidation)
 import Purebred.UI.Widgets (editEditorL)
 import Purebred.UI.Notifications (makeWarning)
 import qualified Brick.Haskeline as HB
@@ -90,7 +90,10 @@ dispatch :: EventHandler v m -> Event -> Brick.EventM Name AppState ()
 dispatch (EventHandler l fallback) ev = do
   kbs <- use l
   case lookupKeybinding ev kbs of
-    Just kb -> assign asUserMessage Nothing *> view (kbAction . aAction) kb
+    Just kb ->
+      cancelValidation
+        *> assign asUserMessage Nothing
+        *> view (kbAction . aAction) kb
     Nothing -> fallback ev
 
 -- | Wrapper for @Brick.Widgets.Edit.handleEditorEvent@ that takes

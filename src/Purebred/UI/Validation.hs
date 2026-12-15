@@ -17,9 +17,10 @@
 {- | Asynchronous validation for input from widgets -}
 module Purebred.UI.Validation
   ( dispatchValidation
+  , cancelValidation
   ) where
 
-import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Concurrent (forkIO, killThread, myThreadId, threadDelay)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.State (MonadState)
 import Control.Lens (assign, use)
@@ -41,13 +42,19 @@ dispatchValidation
   -> a
   -> m ()
 dispatchValidation fx a = do
+  cancelValidation
   chan <- use bChan
-  mAsync <- use (asAsync . aValidation)
-  let
-    go = maybe schedule (\t -> killThread t *> schedule) mAsync
-    schedule = forkIO $ sleepMs 500 *> writeBChan chan (InputValidated (fx a))
-  tid <- liftIO go
+  tid <- liftIO . forkIO $ do
+    sleepMs 500
+    threadId <- myThreadId
+    writeBChan chan (InputValidated threadId (fx a))
   assign (asAsync . aValidation) (Just tid)
+
+cancelValidation :: (MonadIO m, MonadState AppState m) => m ()
+cancelValidation = do
+  mAsync <- use (asAsync . aValidation)
+  liftIO $ mapM_ killThread mAsync
+  assign (asAsync . aValidation) Nothing
 
 sleepMs :: Int -> IO ()
 sleepMs n = threadDelay (n * 1000)
