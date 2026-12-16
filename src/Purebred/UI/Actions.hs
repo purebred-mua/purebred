@@ -59,6 +59,9 @@ module Purebred.UI.Actions (
   , ifte
 
   -- ** List specific Actions
+  , (?>)
+  , (!?>)
+  , onListMove
   , listUp
   , listDown
   , listJumpToEnd
@@ -82,7 +85,8 @@ module Purebred.UI.Actions (
   , composeAsNew
   , createAttachments
   , openAttachment
-  , setTags
+  , setMailTags
+  , setThreadTags
   , saveAttachmentToPath
   , searchRelated
   , fromAddressBook
@@ -174,8 +178,7 @@ import Purebred.Storage.Mail
        , entityToBytes, toMIMEMessage, takeFileName, bodyToDisplay
        , writeEntityToPath)
 import Purebred.UI.Views
-       (mailView, toggleLastVisibleWidget, indexView, resetView,
-        focusedViewWidget)
+       (mailView, toggleLastVisibleWidget, indexView, resetView)
 import Purebred.Plugin.Internal
 import Purebred.Storage.Tags (hasTag, parseTagOps, tagItem)
 import Purebred.System (tryIO)
@@ -1123,6 +1126,44 @@ setUnread =
     , _aAction = updateReadState AddTag
     }
 
+-- | Chain action that will only run next action if the selected list
+-- item is different after the first action
+--
+onListMove, (?>)
+  :: forall v ctx a. HasList ctx
+  => Action v ctx a
+  -> Action v ctx ()
+  -> Action v ctx ()
+onListMove (Action moveDesc move) (Action nextDesc next) =
+  Action (moveDesc <> nextDesc) $ do
+    before <- use (list @ctx . L.listSelectedL)
+    _ <- move
+    after <- use (list @ctx . L.listSelectedL)
+    when
+      (before /= after) next
+(?>) = onListMove
+
+-- | /Special/ form of the chain combinator of `onListMove` that also
+-- focuses the view of the next action
+-- For example: listDown !?> displayMail means: move in the current
+-- context, and only if it moved, perform the !*> focus transition and
+-- run displayMail
+--
+(!?>)
+  :: forall v v' ctx ctx' a.
+     ( HasList ctx
+     , Focusable v' ctx'
+     , HasName ctx
+     , HasViewName v
+     , HasName ctx'
+     , HasViewName v'
+     , ViewTransition v v'
+     )
+  => Action v ctx a
+  -> Action v' ctx' ()
+  -> Action v ctx ()
+move !?> next = move `onListMove` (noop !*> next)
+
 listUp
   :: forall v ctx.  (HasList ctx, Foldable (T ctx), L.Splittable (T ctx))
   => Action v ctx ()
@@ -1260,25 +1301,18 @@ toggleHeaders = Action
 -- | Apply given tag operations on the currently selected thread or
 -- mail.
 --
-setTags :: [TagOp] -> Action v ctx ()
-setTags ops =
+setMailTags :: [TagOp] -> Action 'ViewMail 'ScrollingMailView ()
+setMailTags ops =
     Action
     { _aDescription = ["apply tag operations: " <> T.intercalate ", " (T.pack . show <$> ops) ]
-    , _aAction = do
-        w <- gets focusedViewWidget
-        case w of
-          ScrollingMailView ->
-            toggledOrSelectedItemHelper
-              @'ScrollingMailView
-              (manageMailTags ops)
-              (tagItem ops)
-          ListOfThreads ->
-            toggledOrSelectedItemHelper
-              @'ListOfThreads
-              (manageThreadTags ops)
-              (tagItem ops)
-          _ -> error "setTags called on widget without a registered handler"
+    , _aAction = toggledOrSelectedItemHelper @'ScrollingMailView (manageMailTags ops) (tagItem ops)
+    }
 
+setThreadTags :: [TagOp] -> Action 'Threads 'ListOfThreads ()
+setThreadTags ops =
+    Action
+    { _aDescription = ["apply tag operations: " <> T.intercalate ", " (T.pack . show <$> ops) ]
+    , _aAction = toggledOrSelectedItemHelper @'ListOfThreads (manageThreadTags ops) (tagItem ops)
     }
 
 -- | Reloads the list of threads by executing the notmuch query given

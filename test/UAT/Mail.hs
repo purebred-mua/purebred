@@ -26,6 +26,7 @@ module UAT.Mail
   , testCanToggleHeaders
   , testConfirmDialogResets
   , testHelp
+  , testMailBoundaryNavigationPreservesScroll
   , testShowsAndClearsError
   , testShowsMailEntities
   , testShowsNewMail
@@ -342,3 +343,33 @@ testUserViewsMailSuccessfully = purebredTmuxSession "user can view mail" $
     step "go to previous mail with reset scroll state"
     sendKeys "k" (Regex "Subject:[[:space:]].*WIP Refactor")
 
+testMailBoundaryNavigationPreservesScroll :: PurebredTestCase
+testMailBoundaryNavigationPreservesScroll =
+  purebredTmuxSession "mail navigation at a boundary preserves scroll position" $
+  \step -> do
+    startApplication
+
+    step "open the first mail in a multi-message thread"
+    sendKeys "Down" (Substring "Purebred: Item 2 of 5")
+    sendKeys "Down" (Substring "Purebred: Item 3 of 5")
+    sendKeys "Enter" (Substring "Re: WIP Refactor")
+    sendKeys "Enter" (Substring "Beginning of large text")
+    sendKeys "Space" (Substring "Sed ut perspiciatis")
+
+    step "moving before the first mail does not reopen it"
+    sendKeys "k" (Substring "Sed ut perspiciatis")
+    sendKeys "Up" (Substring "Sed ut perspiciatis")
+
+    step "direct mail tag action still works after first-mail arrow navigation"
+    sendKeys "a" (Substring "archive")
+
+    step "move to the last mail"
+    sendKeys "j" (Substring "Re: WIP Refactor")
+    sendKeys "Space" (Substring "Sed ut perspiciatis")
+
+    step "moving after the last mail does not reopen it"
+    sendKeys "j" (Substring "Sed ut perspiciatis")
+    sendKeys "Down" (Substring "Sed ut perspiciatis")
+
+    step "direct mail tag action still works after last-mail arrow navigation"
+    sendKeys "a" (Substring "archive")
