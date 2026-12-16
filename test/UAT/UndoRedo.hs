@@ -15,11 +15,14 @@
 -- along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 {-# OPTIONS_GHC -fno-warn-unused-do-bind #-}
+{-# LANGUAGE NoMonomorphismRestriction #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module UAT.UndoRedo
   ( testUndoRedo
   ) where
+
+import UAT.Common
 
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
@@ -29,7 +32,6 @@ import Control.Monad.IO.Class (liftIO)
 import System.Process.Typed (proc, readProcessStdout_)
 import Test.Tasty.HUnit ((@?=))
 import Test.Tasty.Tmux
-import UAT.Common
 
 testUndoRedo :: PurebredTestCase
 testUndoRedo = purebredTmuxSession "undo and redo a tag operation" $

@@ -214,7 +214,15 @@ test-suite uat
   hs-source-dirs:      test
   ghc-options:         -threaded
   main-is:             TestUserAcceptance.hs
-  other-modules:       UAT.UndoRedo
+  other-modules:       UAT.AddressBook
+                     , UAT.Attachments
+                     , UAT.Composition
+                     , UAT.Configuration
+                     , UAT.Mail
+                     , UAT.Navigation
+                     , UAT.Search
+                     , UAT.Tags
+                     , UAT.UndoRedo
                      , UAT.Common
   build-depends:       purebred-email
                      , tasty
