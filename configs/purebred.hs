@@ -43,13 +43,13 @@ import Purebred.Storage.AddressBook.MuttAliasFile
 myBrowseThreadsKbs :: [Keybinding 'Threads 'ListOfThreads]
 myBrowseThreadsKbs =
   [ Keybinding (EvKey (KChar 'a') [])
-      (setTags [RemoveTag "inbox", AddTag "archive"] *> untoggleListItems)
+      (setThreadTags [RemoveTag "inbox", AddTag "archive"] *> untoggleListItems)
   ]
 
 myMailKeybindings :: [Keybinding 'ViewMail 'ScrollingMailView]
 myMailKeybindings =
     [ Keybinding (EvKey (KChar 'a') [])
-      (setTags [RemoveTag "inbox", AddTag "archive"] *> untoggleListItems)
+      (setMailTags [RemoveTag "inbox", AddTag "archive"] *> untoggleListItems)
     ]
 
 sendFailRef :: IORef Bool

@@ -61,6 +61,7 @@ import UAT.Configuration
 import UAT.Mail
   ( testAutoview
   , testConfirmDialogResets
+  , testMailBoundaryNavigationPreservesScroll
   , testSubstringMatchesAreCleared
   , testSubstringSearchInMailBody
   , testShowsNewMail
@@ -122,6 +123,7 @@ main = do
 
     tests =
       [ testUserViewsMailSuccessfully
+      , testMailBoundaryNavigationPreservesScroll
       , testUserCanManipulateNMQuery
       , testUserCanSwitchBackToIndex
       , testUserCanAbortMailComposition

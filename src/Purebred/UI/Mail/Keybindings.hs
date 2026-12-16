@@ -45,24 +45,34 @@ displayMailKeybindings =
     , Keybinding (V.EvKey (V.KChar 'r') [V.MCtrl]) redo
 
     , Keybinding (V.EvKey V.KUp [])
-        (switchView @'ViewMail @'ListOfMails *> listUp *> displayMail)
+        (switchView @'ViewMail @'ListOfMails
+         *> listUp !?> displayMail
+         *> switchView @'ViewMail @'ScrollingMailView)
     , Keybinding (V.EvKey V.KDown [])
-        (switchView @'ViewMail @'ListOfMails *> listDown *> displayMail)
-    , Keybinding (V.EvKey (V.KChar 'j') []) (listDown !*> displayMail)
-    , Keybinding (V.EvKey (V.KChar 'k') []) (listUp !*> displayMail)
+        (switchView @'ViewMail @'ListOfMails
+         *> listDown !?> displayMail
+         *> switchView @'ViewMail @'ScrollingMailView)
+    , Keybinding (V.EvKey (V.KChar 'j') [])
+        (listDown !?> displayMail *> switchView @'ViewMail @'ScrollingMailView)
+    , Keybinding (V.EvKey (V.KChar 'k') [])
+        (listUp !?> displayMail *> switchView @'ViewMail @'ScrollingMailView)
     , Keybinding (V.EvKey (V.KChar 'J') [])
-        ( noop
-          !*> listDown @'Threads @'ListOfThreads
-          !*> displayThreadMails
-          !*> selectNextUnread
-          !*> displayMail
+        (
+          noop !*> (
+            listDown @'Threads @'ListOfThreads
+            !?> (displayThreadMails
+                 !*> selectNextUnread
+                 !*> displayMail))
+          *> switchView @'ViewMail @'ScrollingMailView
         )
     , Keybinding (V.EvKey (V.KChar 'K') [])
-        ( noop
-          !*> listUp @'Threads @'ListOfThreads
-          !*> displayThreadMails
-          !*> selectNextUnread
-          !*> displayMail
+        (
+          noop !*> (
+            listUp @'Threads @'ListOfThreads
+            !?> (displayThreadMails
+                 !*> selectNextUnread
+                 !*> displayMail))
+          *> switchView @'ViewMail @'ScrollingMailView
         )
     , Keybinding (V.EvKey (V.KChar '?') []) (switchView @'Help @'ScrollingHelpView)
     , Keybinding (V.EvKey (V.KChar 'r') []) (
