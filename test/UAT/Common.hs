@@ -14,6 +14,7 @@
 -- You should have received a copy of the GNU Affero General Public License
 -- along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+{-# LANGUAGE NoMonomorphismRestriction #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module UAT.Common
@@ -30,9 +31,24 @@ module UAT.Common
   , setUpPurebredConfig
   , precompileConfig
   , getSourceDirectory
+  , findMail
+  , assertEditorResetsToInitialValue
+  , composeNewMail
+  , parseMail
+  , assertSubstr
+  , assertMailSuccessfullyParsed
+  , assertFileAmountInMaildir
+  , selectedListItem
+  , toggledListItem
+  , newListItem
   ) where
 
 import Data.Functor (($>))
+import Data.Char (chr)
+import Data.Either (isRight)
+import Data.List (isInfixOf)
+import qualified Data.ByteString.Char8 as B
+import Control.Concurrent (threadDelay)
 import System.IO.Temp
   ( createTempDirectory, getCanonicalTemporaryDirectory)
 import Data.List (intercalate)
@@ -45,6 +61,7 @@ import System.Process.Typed
   (proc, readProcess_, runProcess_, setEnv)
 import System.Directory
   ( copyFile, getCurrentDirectory, removeDirectoryRecursive
+  , listDirectory
   )
 import Control.Monad.IO.Class (liftIO)
 import Control.Lens (Lens', lens, view)
@@ -53,7 +70,11 @@ import Control.Monad.State (MonadState)
 import Control.Monad.Reader (MonadIO, MonadReader, runReaderT)
 
 import Test.Tasty (TestName)
+import Test.Tasty.HUnit (assertBool, assertFailure)
 import Test.Tasty.Tmux
+import Data.MIME
+  ( MIMEMessage, message, mime, parse
+  )
 
 -- Global test environment (shared by all test cases)
 newtype GlobalEnv = GlobalEnv FilePath
@@ -216,3 +237,87 @@ gracefullyExitApplication = do
     , srcdir </> "test" </> "UAT" </> "gracefulShutdownApplication.sh"
     , confdir </> "purebred.pid"
     ]
+
+findMail ::
+     ( HasTmuxSession testEnv
+     , MonadReader testEnv m
+     , MonadIO m
+     )
+  => (String -> m ())
+  -> String
+  -> m Capture
+findMail step query = do
+  step ("search for mail with query: " <> query)
+  sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
+  sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
+  step "enter free text search"
+  sendLine query (Substring "Item 1 of 1")
+
+assertEditorResetsToInitialValue ::
+     HasTmuxSession testEnv
+  => (MonadReader testEnv m, MonadState Capture m, MonadIO m) =>
+       (String -> m ()) -> String -> B.ByteString -> B.ByteString -> m ()
+assertEditorResetsToInitialValue step key focused unfocused = do
+  step "focusing editor"
+  sendKeys key (Regex $ focused <> "[[:space:]]+")
+  step "entering bogus characters"
+  sendKeys "asdf" (Regex $ focused <> "asdf" <> "[[:space:]]+")
+  step "abort and expect old editor value is reset"
+  sendKeys "Escape" (Regex $ unfocused <> "[[:space:]]+") >>= put
+  assertConditionS (Not (Substring "Failed reading"))
+
+composeNewMail ::
+     HasTmuxSession testEnv
+  => (MonadReader testEnv m, MonadState Capture m, MonadIO m) =>
+       (String -> m ()) -> m ()
+composeNewMail step = do
+  step "start composition"
+  sendKeys "m" (Substring "From")
+  step "accept default"
+  sendKeys "Enter" (Substring "To")
+  step "enter to: email"
+  sendKeys "user@to.test\r" (Substring "Subject")
+  step "leave default"
+  sendKeys "Draft mail subject\r" (Substring "~")
+  step "enter mail body"
+  sendKeys "iThis is a test body" (Substring "body")
+  step "exit insert mode in vim"
+  sendKeys "Escape" (Substring "body")
+  step "exit vim"
+  sendKeys ": x\r" (Substring "text/plain") >>= put
+  assertSubstringS "From: \"Joe Bloggs\" <joe@foo.test>"
+
+parseMail :: B.ByteString -> Either String MIMEMessage
+parseMail = parse (message mime)
+
+assertSubstr :: MonadIO m => String -> String -> m ()
+assertSubstr needle haystack = liftIO $ assertBool
+  (needle <> " not found in\n\n" <> haystack)
+  (needle `isInfixOf` haystack)
+
+assertMailSuccessfullyParsed :: MonadIO m => String -> m ()
+assertMailSuccessfullyParsed fp = do
+  contents <- liftIO $ B.readFile fp
+  let result = parseMail contents
+  liftIO $ assertBool "expected successful MIMEMessage" (isRight result)
+
+assertFileAmountInMaildir :: MonadIO m => FilePath -> Int -> m ()
+assertFileAmountInMaildir dir expected = liftIO (go (3 :: Int) 62500)
+  where
+  errmsg fs = "expecting " <> show expected <> " file(s), dir contents: " <> show fs
+  go n d = do
+    threadDelay d
+    files <- listDirectory dir
+    case length files of
+      l | l == expected -> pure ()
+      _ | n > 0         -> go (n - 1) (d * 2)
+      _                 -> assertFailure (errmsg files)
+
+selectedListItem :: B.ByteString
+selectedListItem = buildAnsiRegex [] ["37"] ["43"]
+
+toggledListItem :: B.ByteString
+toggledListItem = buildAnsiRegex [] ["36"] []
+
+newListItem :: B.ByteString
+newListItem = buildAnsiRegex [] ["37"] ["49"]
