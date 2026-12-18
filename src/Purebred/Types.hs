@@ -240,13 +240,8 @@ import qualified Brick.Widgets.Edit as E
 import qualified Brick.Widgets.List as L
 import qualified Brick.Widgets.FileBrowser as FB
 import Brick.Widgets.Dialog (Dialog)
-import Control.Lens ( Getter, Lens', lens, to )
 import Control.DeepSeq (NFData(rnf), force)
 import Control.Lens
-import Control.Concurrent.STM (TChan)
-import qualified Data.Map as Map
-import Control.Monad.State
-import Control.Monad.Except (MonadError)
 import Control.Concurrent (ThreadId)
 import qualified Control.Concurrent.Async as Async
 import qualified Data.ByteString as B
@@ -258,9 +253,6 @@ import qualified Graphics.Vty.Input.Events as Vty
 import Data.Time (UTCTime)
 import qualified Data.CaseInsensitive as CI
 import qualified Data.Vector as V
-import Data.List.NonEmpty (NonEmpty)
-import System.Exit (ExitCode(..))
-import System.Process.Typed (ProcessConfig)
 
 import Notmuch (Tag)
 import Data.MIME

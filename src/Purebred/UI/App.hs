@@ -23,9 +23,8 @@ module Purebred.UI.App
   , initialViews
   ) where
 
-import Control.Lens (prism, assign, use, view)
+import Control.Lens (assign, use, view)
 import Control.Monad (when)
-import Control.Concurrent.STM (TMVar, readTVarIO, writeTVar, newTVarIO, tryTakeTMVar, putTMVar, newEmptyTMVarIO)
 import Control.Monad.State (get, gets, execStateT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Control.Concurrent.Async as Async
@@ -36,14 +35,12 @@ import Data.Time.Clock (UTCTime(..))
 import Data.Time.Calendar (fromGregorian)
 import Data.Proxy
 import qualified Data.Text
-import System.Console.Haskeline (InputT, getInputLineWithInitial)
-import GHC.Conc (TVar, atomically)
 
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
   , emptyWidget, showFirstCursor, vBox, vLimit, txt, padAll
   )
-import Brick.BChan (BChan, writeBChan)
+import Brick.BChan (BChan)
 import Brick.Focus (focusRing)
 import qualified Brick.Types as T
 import qualified Brick.Widgets.Edit as E

@@ -42,41 +42,16 @@ module UAT.Composition
 import UAT.Common
 
 import Data.Char (chr)
-import System.IO.Temp (emptySystemTempFile)
-import Data.Either (isRight)
-import Data.Foldable (for_)
-import Control.Concurrent (threadDelay)
-import System.IO (hPutStr, stderr)
-import System.Environment (lookupEnv)
-import qualified System.Environment as Env
 import System.FilePath.Posix ((</>))
-import Control.Monad (filterM, void, when)
-import Data.Maybe (fromMaybe, isJust)
-import Data.List (isInfixOf, sort, sortBy)
+import Data.List (sort)
 import qualified Data.ByteString.Char8 as B
-import Data.ByteString.Builder (toLazyByteString)
-import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Reader (MonadIO, MonadReader, ask, asks)
-import Control.Monad.State (MonadState)
-import System.Exit (die)
 
-import Control.Lens (_init, _last, at, preview, set, to, view)
-import System.Directory
-  ( copyFile, getCurrentDirectory, listDirectory, removeDirectoryRecursive
-  , removeFile, doesPathExist, findExecutable
-  )
-import System.Posix.Files (getFileStatus, isRegularFile, setFileMode)
-import System.Process.Typed
-  (byteStringInput, proc, readProcess_, setStdin)
-import Test.Tasty (defaultMain)
-import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
+import Control.Lens (view)
+import System.Directory (listDirectory)
+import Test.Tasty.HUnit (assertEqual)
 import Test.Tasty.Tmux
-
-import Data.MIME
-  (MIMEMessage, createTextPlainMessage, message, mime, parse,
-  headers, buildMessage)
 
 
 testAbortsCompositionIfEditorExits :: PurebredTestCase
@@ -679,4 +654,3 @@ testSenderAttachmentReply =
 
     step "reply and expect first attachment quoted in reply"
     sendKeys "r" (Substring "Hello, this is a different sentence in the main body")
-

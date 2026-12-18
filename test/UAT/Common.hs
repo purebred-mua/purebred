@@ -44,7 +44,6 @@ module UAT.Common
   ) where
 
 import Data.Functor (($>))
-import Data.Char (chr)
 import Data.Either (isRight)
 import Data.List (isInfixOf)
 import qualified Data.ByteString.Char8 as B

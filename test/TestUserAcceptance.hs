@@ -95,8 +95,7 @@ import UAT.Tags
   )
 import UAT.UndoRedo (testUndoRedo)
 import UAT.Common
-  ( PurebredTestCase
-  , GlobalEnv(..)
+  ( GlobalEnv(..)
   , mkTempDir
   , precompileConfig
   , setUpPurebredConfig
