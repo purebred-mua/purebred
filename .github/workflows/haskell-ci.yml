@@ -18,7 +18,7 @@ on:
   - pull_request
 jobs:
   linux:
-    name: Haskell-CI - Linux - ${{ matrix.compiler }}
+    name: Haskell-CI - ${{ matrix.name || 'Linux' }} - ${{ matrix.compiler }}
     runs-on: ubuntu-24.04
     timeout-minutes:
       60
@@ -43,6 +43,14 @@ jobs:
             compilerVersion: 9.10.2
             setup-method: ghcup
             allow-failure: false
+          - compiler: ghc-9.10.2
+            compilerKind: ghc
+            compilerVersion: 9.10.2
+            setup-method: ghcup
+            allow-failure: false
+            name: Finding unused imports
+            unused-imports: true
+            cache-suffix: -unused-imports
       fail-fast: false
     steps:
       - name: apt-get install
@@ -164,6 +172,10 @@ jobs:
           echo "    ghc-options: -Werror=unused-packages" >> cabal.project
           echo "package purebred" >> cabal.project
           echo "    ghc-options: -Werror=incomplete-patterns -Werror=incomplete-uni-patterns" >> cabal.project
+          if [ "${{ matrix.unused-imports }}" = "true" ]; then
+            echo "package purebred" >> cabal.project
+            echo "    ghc-options: -Werror=unused-imports" >> cabal.project
+          fi
           cat >> cabal.project <<EOF
           EOF
           $HCPKG list --simple-output --names-only | perl -ne 'for (split /\s+/) { print "constraints: any.$_ installed\n" unless /^(haskeline|purebred)$/; }' >> cabal.project.local
@@ -176,7 +188,7 @@ jobs:
       - name: restore cache
         uses: actions/cache/restore@v4
         with:
-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
           path: ~/.cabal/store
           restore-keys: ${{ runner.os }}-${{ matrix.compiler }}-
       - name: install dependencies
@@ -215,5 +227,5 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
           path: ~/.cabal/store
