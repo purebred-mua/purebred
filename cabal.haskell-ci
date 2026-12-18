@@ -1,1 +1,7 @@
 installed: +all -haskeline
+
+-- The pinned generator predates the stable GHC 9.14 release.
+ghc-version-mapping: 9.14.1:9.14.1
+ghcup-jobs: >=9.0.1
+ghcup-prerelease-jobs: <0
+head-hackage: <0

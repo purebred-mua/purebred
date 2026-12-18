@@ -2,7 +2,7 @@
   description = "Purebred development environment";
 
   inputs = {
-    haskellNix.url = "github:input-output-hk/haskell.nix";
+    haskellNix.url = "github:ican-group/haskell.nix";
     # haskell.nix is picky about nixpkgs; let it pin a compatible one.
     nixpkgs.follows = "haskellNix/nixpkgs-unstable";
     utils.url = "github:numtide/flake-utils";
@@ -18,9 +18,13 @@
   };
 
   nixConfig = {
-    extra-substituters = [ "https://cache.iog.io" ];
+    extra-substituters = [
+      "https://cache.zw3rk.com"
+      "https://cache.iog.io"
+    ];
     extra-trusted-public-keys = [
-      "hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ="
+      "loony-tools:pr9m4BkM/5/eSTZlkQyRt57Jz7OMBxNSUiMC4FkcNfk="
+      "cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
     ];
   };
 
@@ -32,7 +36,7 @@
       (final: _prev: {
         purebredProject = final.haskell-nix.cabalProject' {
           src = ./.;
-          compiler-nix-name = "ghc967";
+          compiler-nix-name = "ghc9124";
 
           # Add the external purebred-icu package to the cabal plan.
           cabalProjectLocal = ''
