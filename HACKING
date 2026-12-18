@@ -33,6 +33,19 @@ communication is the key here rather than hacking away.
   tainted, indicating that it must be sanitised before use.
   (The test suite is excepted from this policy.)
 
+## Updating Haskell CI
+
+The development shell pins haskell-ci 0.19.20250821, matching the
+generated workflow. After changing `tested-with` or
+`.github/haskell-ci-github.patch`, regenerate it with:
+
+    $ nix develop --command haskell-ci regenerate
+
+The patch makes unused imports an error only on the minimum supported
+GHC. Update its `HCNUMVER` check when raising that minimum (for example,
+GHC 9.6.7 is `90607`). Keep the haskell-ci pin in `flake.nix` in sync
+when upgrading the generator.
+
 ## How to profile
 
 Profiling Purebred is perhaps not as obvious as profiling other

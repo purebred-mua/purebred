@@ -19,7 +19,46 @@
 Brick attribute names used in the Purebred UI.
 
 -}
-module Purebred.UI.Attr where
+module Purebred.UI.Attr
+  ( listStateSelectedAttr
+  , listStateNewmailAttr
+  , listStateToggledAttr
+  , defaultAttr
+  , mailViewAttr
+  , statusbarAttr
+  , statusbarErrorAttr
+  , statusbarInfoAttr
+  , statusbarWarningAttr
+  , editorAttr
+  , editorFocusedAttr
+  , editorErrorAttr
+  , editorLabelAttr
+  , listAttr
+  , listSelectedAttr
+  , listNewMailAttr
+  , listSelectedNewmailAttr
+  , listToggledAttr
+  , listSelectedToggledAttr
+  , mailAttr
+  , mailTagAttr
+  , mailTagToggledAttr
+  , mailAuthorsAttr
+  , mailNewmailAuthorsAttr
+  , mailToggledAuthorsAttr
+  , mailSelectedAuthorsAttr
+  , mailSelectedNewmailAuthorsAttr
+  , mailSelectedToggledAuthorsAttr
+  , headerAttr
+  , headerKeyAttr
+  , headerValueAttr
+  , helpAttr
+  , helpTitleAttr
+  , helpKeybindingAttr
+  , textMatchHighlightAttr
+  , currentTextMatchHighlightAttr
+  , mailbodyAttr
+  , mailbodySourceAttr
+  ) where
 
 import qualified Brick.AttrMap as A
 import qualified Brick.Widgets.List as L

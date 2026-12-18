@@ -37,7 +37,7 @@ import Control.Monad (void)
 import Control.Lens
 import Control.Concurrent (forkIO, threadDelay)
 import Data.Text (Text)
-import Data.Text.Zipper (cursorPosition, currentLine)
+import Data.Text.Zipper (cursorPosition)
 
 import Purebred.Storage.Client (Server, countMessages)
 import Purebred.Types

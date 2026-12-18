@@ -35,7 +35,7 @@ import Test.QuickCheck.Instances ()
 import Notmuch (mkTag, tagMaxLen)
 
 import Purebred.Types
-import Purebred.Storage.Tags (TagOp(..), addTags, removeTags, tagItem)
+import Purebred.Storage.Tags (addTags, removeTags, tagItem)
 
 tests :: TestTree
 tests =

@@ -8,7 +8,37 @@ diff --git a/.github/workflows/haskell-ci.yml b/.github/workflows/haskell-ci.yml
 index d7a6b3a..fabcf9a 100644
 --- a/.github/workflows/haskell-ci.yml
 +++ b/.github/workflows/haskell-ci.yml
-@@ -167,2 +167,10 @@ jobs:
+@@ -20,3 +20,3 @@ jobs:
+   linux:
+-    name: Haskell-CI - Linux - ${{ matrix.compiler }}
++    name: Haskell-CI - ${{ matrix.name || 'Linux' }} - ${{ matrix.compiler }}
+     runs-on: ubuntu-24.04
+@@ -45,3 +45,11 @@ jobs:
+             allow-failure: false
++          - compiler: ghc-9.10.2
++            compilerKind: ghc
++            compilerVersion: 9.10.2
++            setup-method: ghcup
++            allow-failure: false
++            name: Finding unused imports
++            unused-imports: true
++            cache-suffix: -unused-imports
+       fail-fast: false
+     steps:
+@@ -166,3 +174,7 @@ jobs:
+           echo "    ghc-options: -Werror=incomplete-patterns -Werror=incomplete-uni-patterns" >> cabal.project
++          if [ "${{ matrix.unused-imports }}" = "true" ]; then
++            echo "package purebred" >> cabal.project
++            echo "    ghc-options: -Werror=unused-imports" >> cabal.project
++          fi
+           cat >> cabal.project <<EOF
+           EOF
+@@ -181,3 +193,3 @@ jobs:
+         uses: actions/cache/restore@v4
+         with:
+-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
++          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
+@@ -198,2 +210,10 @@ jobs:
 +      - name: install purebred (for UAT)
 +        run: |
 +          # Install the program (required for UAT)
@@ -19,3 +49,8 @@ index d7a6b3a..fabcf9a 100644
 +          echo "SRCDIR=${PKGDIR_purebred}" >> $GITHUB_ENV
        - name: tests
          run: |
+@@ -223,3 +243,3 @@ jobs:
+         uses: actions/cache/save@v4
+         with:
+-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
++          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
