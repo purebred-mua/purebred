@@ -52,6 +52,19 @@
 
     purebred-exe = project.hsPkgs.purebred.components.exes.purebred;
 
+    purebred-man = pkgs.runCommand "purebred-man" {
+      nativeBuildInputs = [ pkgs.asciidoctor pkgs.notmuch ];
+    } ''
+      export HOME="$TMPDIR/home"
+      export PUREBRED_CONFIG_DIR="$TMPDIR/config"
+      mkdir -p "$HOME" "$PUREBRED_CONFIG_DIR" docs/man configs
+      cp ${./docs/man/index.adoc} docs/man/index.adoc
+      cp ${./configs/purebred.hs} configs/purebred.hs
+      ${purebred-exe}/bin/purebred --dump-keybindings > docs/man/keybindings.adoc
+      asciidoctor --failure-level WARN -b manpage docs/man/index.adoc
+      install -Dm644 docs/man/purebred.1 "$out/share/man/man1/purebred.1"
+    '';
+
     makePurebredWithPackages = withIcu:
     let
       ghc = project.ghcWithPackages
@@ -66,6 +79,7 @@
       mkdir -p $out/bin
       makeWrapper ${purebred-exe}/bin/purebred $out/bin/purebred \
       --set NIX_GHC "${ghc}/bin/ghc"
+      ln -s ${purebred-man}/share $out/share
     '';
 
     uatRunner = pkgs.writeShellApplication {
@@ -118,7 +132,11 @@
       purebred-with-packages = makePurebredWithPackages false;
       purebred-with-packages-icu = makePurebredWithPackages true;
 
-      purebred = purebred-exe;
+      purebred = pkgs.symlinkJoin {
+        name = "purebred";
+        paths = [ purebred-exe purebred-man ];
+        meta.mainProgram = "purebred";
+      };
       purebred-icu = project.hsPkgs.purebred-icu.components.library;
       purebred-email = project.hsPkgs.purebred-email.components.library;
       dyre = project.hsPkgs.dyre.components.library;

@@ -399,7 +399,9 @@ renderKbGroupAsText index nam =
 renderKeybindingText :: KeybindingHelp -> String
 renderKeybindingText (KeybindingHelp keys actions raw) =
   unlines
-    [ "|kbd:[" <> T.unpack keys <> "]"
-    , "|" <> T.unpack actions
-    , "|`" <> raw <> "`"
+    [ "|kbd:[" <> escape keys <> "]"
+    , "|" <> escape actions
+    , "|`" <> escape (T.pack raw) <> "`"
     ]
+  where
+    escape = T.unpack . T.replace (T.singleton '|') (T.pack "\\|")
