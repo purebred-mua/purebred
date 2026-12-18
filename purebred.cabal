@@ -29,6 +29,9 @@ copyright:           2017-2022  Purebred contributors
 category:            Email
 build-type:          Simple
 
+extra-doc-files:
+  CHANGELOG.md
+
 -- these wildcard expressions require cabal >= 2.4
 extra-source-files:
   README.md
