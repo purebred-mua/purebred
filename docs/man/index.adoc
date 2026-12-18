@@ -61,6 +61,77 @@ find what to use is to browse the Haddock documentation.
 ----
 include::{sourcedir}/purebred.hs[lines=61..69]
 ----
+
+== Examples
+
+=== Using msmtp as the mailer
+
+Purebred sends mail through a sendmail-compatible program. By default it uses
+`/usr/sbin/sendmail`. Set `confComposeView . cvSendMailCmd` in
+`~/.config/purebred/purebred.hs` to choose another program.
+This example uses msmtp:
+
+[source,haskell]
+----
+import Purebred
+
+main :: IO ()
+main = purebred
+  [ usePlugin $ tweakConfig $
+      set (confComposeView . cvSendMailCmd) (sendmail "/usr/bin/msmtp")
+  ]
+----
+
+If you already have a configuration, add this setting to your existing
+`tweakConfig` plugin rather than replacing your configuration.
+
+Use `command -v msmtp` to find the executable and adjust the path above to
+match your installation. The `sendmail` helper takes an executable path, not
+a shell command, and supplies `-t` to read recipients from the message headers
+and `-v` for verbose output.
+
+Configure your SMTP server, authentication, TLS, and default sending account
+in msmtp's configuration file (for example, `~/.msmtprc`); Purebred does not
+configure these settings. For example, an SMTP submission account using
+STARTTLS on port 587:
+
+[source,text]
+----
+defaults
+auth on
+tls on
+tls_starttls on
+tls_certcheck on
+
+account personal
+host smtp.example.org
+port 587
+from you@example.org
+user you@example.org
+passwordeval "pass show mail/example"
+
+account default : personal
+----
+
+Replace the server and addresses with your provider's settings. This example
+uses pass(1) to retrieve the SMTP password from the `mail/example` entry rather
+than storing it in this file. Install and configure pass first, or replace
+`passwordeval` with a command for your preferred password manager.
+Some providers require an app password or OAuth2 instead of your login password;
+follow your provider's instructions and see msmtp(1) for authentication options.
+
+Restrict access to the configuration file:
+
+[source,shell]
+----
+chmod 600 ~/.msmtprc
+----
+
+The `default` account is used when Purebred invokes msmtp without an explicit
+account selection. Configure Purebred's sender identities separately using
+`confComposeView . cvIdentities`; msmtp's `from` setting specifies the SMTP
+envelope sender.
+
 == UI
 
 === What view and widget is focused?
