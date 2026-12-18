@@ -108,6 +108,7 @@
         cabal = "latest";
         ghcid = "latest";
         hlint = "latest";
+        # Keep in sync with the generator version in .github/workflows/haskell-ci.yml.
         haskell-ci = {
           src = pkgs.fetchgit {
             url = "https://github.com/haskell-CI/haskell-ci";
