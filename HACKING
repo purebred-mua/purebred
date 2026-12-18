@@ -134,10 +134,14 @@ an application entirely written using Brick widgets only:
 
 ## Using Nix as a development environment
 
-The `nix develop .#shell-with-icu` command will give you a
-development environment in which package dependencies for `purebred`
-and `purebred-icu` are installed. From there a typical compile/run
-session could look like this:
+The `nix develop` command provides a development environment using GHC
+9.12.4. Use `nix develop .#with-icu` to also include the dependencies for
+`purebred-icu`. Both shells use the compiler pinned in `flake.nix`.
+The compiler uses the unmodified haskell.nix recipe available in its
+binary caches.
+Accept the flake's binary cache settings when prompted, or pass
+`--accept-flake-config`, to use the haskell.nix caches.
+From there a typical compile/run session could look like this:
 
     # clone purebred-icu as well into an adjacent directory to purebred
     # and make cabal aware of purebred *and* purebred-icu necessary to build

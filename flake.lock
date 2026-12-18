@@ -119,11 +119,11 @@
     "hackage": {
       "flake": false,
       "locked": {
-        "lastModified": 1797043618,
-        "narHash": "sha256-JXvCNGKicMfm8BvonBdM9atzOlT5Q3sVO5b2VdkeBno=",
+        "lastModified": 1797482920,
+        "narHash": "sha256-IZpWwiyKnE3Z/5vMl6Ds++/DePStOMrRXoeBfh4f6Vw=",
         "owner": "ican-group",
         "repo": "hackage.nix",
-        "rev": "d1c257e7da7dd7cc356ee968b90077e4ca512e9f",
+        "rev": "5cd821fd37f85b5213d595901611571e16730f0e",
         "type": "github"
       },
       "original": {
@@ -135,11 +135,11 @@
     "hackage-for-stackage": {
       "flake": false,
       "locked": {
-        "lastModified": 1796907984,
-        "narHash": "sha256-c5zl0G8AnbMvq6f9Y3Vn/3ifyk71EraosK5JTTDeSVY=",
+        "lastModified": 1797482878,
+        "narHash": "sha256-m7Zvf8BEPThtIsQjjhlxgdBusvxJTHPkogF79Gdf2is=",
         "owner": "ican-group",
         "repo": "hackage.nix",
-        "rev": "faa4d8bcd1c30c6085c9e64258e409014fe1e653",
+        "rev": "c67a9c272b016dbc946232a8079bb56ec627a9a9",
         "type": "github"
       },
       "original": {
@@ -227,15 +227,15 @@
         "stackage": "stackage"
       },
       "locked": {
-        "lastModified": 1797087690,
-        "narHash": "sha256-LtPGsg/4AS4AxnKvGCpABFCBSh1vCIfWtJSMGCk5ds4=",
-        "owner": "input-output-hk",
+        "lastModified": 1797488725,
+        "narHash": "sha256-TLVZNZiB5X8JH+HAaGXY4TmD2/5YpCwUjo/qRyOLm7Y=",
+        "owner": "ican-group",
         "repo": "haskell.nix",
-        "rev": "013ea5c997b52df7ef089ee764134db34e2506a8",
+        "rev": "dce9fb235b635754403e624fe1cbadc57200f3b2",
         "type": "github"
       },
       "original": {
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "haskell.nix",
         "type": "github"
       }
@@ -725,11 +725,11 @@
     "stackage": {
       "flake": false,
       "locked": {
-        "lastModified": 1797081431,
-        "narHash": "sha256-ZIVTeIFhjQdDylBSfgegISoAPyIJ1TWNf/iuLQyzGrQ=",
+        "lastModified": 1797480874,
+        "narHash": "sha256-6WET3VnUOCW7KsgNpvfcBkPqYOETooRpCDUUVrl1RLE=",
         "owner": "ican-group",
         "repo": "stackage.nix",
-        "rev": "30b1a614ec4fad1860aa7e5aaa1ee449f73469c7",
+        "rev": "3bea3c12063c22a8b99e60b8f5f0fcf511b4c7a8",
         "type": "github"
       },
       "original": {

@@ -10,7 +10,7 @@ description:
   .
   = Requirements
   .
-  * GHC >= 9.6
+  * GHC >= 9.10
   * notmuch
   * a local mailer (e.g. @sendmail@)
   .
@@ -39,7 +39,7 @@ extra-source-files:
   configs/aliases
 
 tested-with:
-  GHC ==9.6.7 || ==9.8.4 || ==9.10.2 || ==9.12.2
+  GHC ==9.10.2 || ==9.12.2 || ==9.14.1
 
 source-repository head
   type: git
@@ -71,7 +71,7 @@ common common
     -Wredundant-bang-patterns
     -Wredundant-strictness-flags
   build-depends:
-    base >= 4.18 && < 5
+    base >= 4.20 && < 5
 
 library
   import: common
@@ -138,7 +138,7 @@ library
                      , dyre >= 0.9.1
                      , lens
                      , async
-                     , brick >= 2.9 && < 2.10
+                     , brick >= 2.9 && < 2.11
                      , text-zipper
                      , vty >= 6
                      , vector >= 0.12.0.0
