@@ -78,7 +78,6 @@ startServer dbpath = do
     ok <- newEmptyTMVar
     writeTQueue q (Open ok) -- enqueue an initial Open command
     pure (q, ok)
-
   -- define the server loop
   let
     loop :: Maybe (Notmuch.Database Notmuch.RW, Delay) -> IO ()
@@ -89,13 +88,12 @@ startServer dbpath = do
           `orElse` maybe retry (fmap (const Close) . waitDelay . snd) mDb
 
       case (command, mDb) of
-        (Close, _) ->
-          -- Explicit close request.
-          -- Either there is no handle (nothing to do), or there is,
-          -- and we need to forget about it so it will be GC'd (and
-          -- closed by the finalizer).  We /could/ 'cancelDelay',
-          -- but the 'Close' command almost certainly arose from the
-          -- existing timeout, so don't bother.
+        (Close, Just _) ->
+          -- Forget the handle so it can be closed by its finalizer.
+          loop Nothing
+
+        (Close, Nothing) ->
+          -- No handle; nothing to do.
           loop Nothing
 
         (Open rbox, Just _) -> do
@@ -146,4 +144,3 @@ startServer dbpath = do
   -- the Server
   let server = Server tid (atomically . writeTQueue q)
   atomically . fmap (server <$) $ readTMVar ok
-

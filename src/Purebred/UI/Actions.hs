@@ -1116,7 +1116,7 @@ displayThreadMails =
             >>= either showError (\vec -> do
               let vec' = fmap (False,) vec
               modifying (asThreadsView . miMails . listList) (L.listReplace vec' Nothing)
-              assign (asThreadsView . miMails . listLength) (Just (length vec')) )
+              assign (asThreadsView . miMails . listLength) (Just (Exact (length vec'))) )
     }
 
 setUnread :: Action 'ViewMail 'ScrollingMailView ()
@@ -1524,27 +1524,21 @@ applySearch = do
 runSearch :: (MonadIO m, MonadState AppState m) => T.Text -> m ()
 runSearch searchterms = do
   server <- use storageServer
-  r <- runExceptT (Purebred.Storage.Client.getThreads searchterms server)
+  strategy <- use (asConfig . confNotmuch . nmThreadLoadStrategy)
+  nextGen <- uses (asThreadsView . miListOfThreadsGeneration) nextGeneration
+  chan <- use bChan
+  -- Chunks are loaded when the list is forced, possibly by the UI
+  -- thread itself, so a full channel must not block the sender.
+  let notify n = void . forkIO $ writeBChan chan (NotifyNumThreads n nextGen)
+  r <- runExceptT
+    (Purebred.Storage.Client.getThreads strategy notify searchterms server)
   case r of
     Left e -> showError e
     Right threads -> do
       liftIO getCurrentTime >>= assign asLocalTime
-      notifyNumThreads threads
+      assign (asThreadsView . miListOfThreadsGeneration) nextGen
       modifying (asThreadsView . miListOfThreads) (L.listReplace (fmap (False,) threads) (Just 0))
       assign (asThreadsView . miThreads . listLength) Nothing
-
--- | Fork a thread to compute the length of the container and send a
--- NotifyNumThreads event.  'seq' ensures that the work is actually
--- done by the spawned thread.  Increments the generation and updates
--- the 'AppState' with it.
-notifyNumThreads :: (MonadState AppState m, MonadIO m, Foldable t) => t a -> m ()
-notifyNumThreads l = do
-  nextGen <- uses (asThreadsView . miListOfThreadsGeneration) nextGeneration
-  chan <- use bChan
-  void . liftIO . forkIO $
-    let len = length l
-    in len `seq` writeBChan chan (NotifyNumThreads len nextGen)
-  assign (asThreadsView . miListOfThreadsGeneration) nextGen
 
 -- | Operate over either toggled or a single selected list item
 --

@@ -14,26 +14,11 @@
 -- You should have received a copy of the GNU Affero General Public License
 -- along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-{-# LANGUAGE CPP #-}
-
 module Purebred.Types.Items
   ( Items
   , fromList
   ) where
 
-#if defined LAZYVECTOR
-
 import Purebred.Types.LazyVector (V, fromList)
 
 type Items = V
-
-#else
-
-import qualified Data.Vector
-
-type Items = Data.Vector.Vector
-
-fromList :: Int -> [a] -> Items a
-fromList _ = Data.Vector.fromList
-
-#endif

@@ -182,6 +182,7 @@ defaultConfig = do
     , _confNotmuch = NotmuchSettings
       { _nmSearch = "tag:inbox"
       , _nmDatabase = dbPath
+      , _nmThreadLoadStrategy = Eager
       , _nmNewTag = "unread"
       , _nmDraftTag = "draft"
       , _nmSentTag = "sent"
