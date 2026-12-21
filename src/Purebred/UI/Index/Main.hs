@@ -32,7 +32,7 @@ import qualified Data.Text as T
 import Brick
   ( AttrName, Location(..), Padding(..), Widget
   , (<+>), attrName, emptyWidget, hBox, hLimitPercent
-  , padLeft, putCursor, txt, vLimit, withAttr
+  , padLeft, putCursor, txt, vLimit, withAttr, visible
   )
 import qualified Brick.Widgets.List as L
 
@@ -47,10 +47,11 @@ import Purebred.UI.Draw.Main (fillLine)
 import Purebred.UI.Views (focusedViewWidget)
 
 renderListOfThreads :: AppState -> Widget Name
-renderListOfThreads s = L.renderList (listDrawThread s (ListOfThreads == focusedViewWidget s)) True $ view (asThreadsView . miListOfThreads) s
+renderListOfThreads s = L.renderListWithIndex (listDrawThread s (ListOfThreads == focusedViewWidget s)) True $
+                        view (asThreadsView . miListOfThreads) s
 
 renderListOfMails :: AppState -> Widget Name
-renderListOfMails s = L.renderList (listDrawMail s) True $ view (asThreadsView . miListOfMails) s
+renderListOfMails s = L.renderListWithIndex (listDrawMail s) True $ view (asThreadsView . miListOfMails) s
 
 notmuchConfig :: AppState -> NotmuchSettings
 notmuchConfig = view (asConfig . confNotmuch)
@@ -69,9 +70,21 @@ renderListAttr a s = makeListStateAttr listAttr (isNewMail a s)
 authorsAttr a s = makeListStateAttr mailAuthorsAttr (isNewMail a s)
 tagsAttr a s = makeListStateAttr mailTagAttr (isNewMail a s)
 
+defaultMargin :: Int
+defaultMargin = 2
 
-listDrawMail :: AppState -> Bool -> Toggleable NotmuchMail -> Widget Name
-listDrawMail s sel (toggled, a) =
+-- Return True if the currently selected index is in the margin zone
+-- so our list shows marginal list items
+needsMargin :: Int -> Int -> Int -> Maybe Int -> Bool
+needsMargin margin index currentSelectedIndex Nothing =
+  index == currentSelectedIndex + margin
+  || index == max 0 (currentSelectedIndex - margin)
+needsMargin margin index currentSelectedIndex (Just itemCount) =
+  index == min (itemCount - 1) (currentSelectedIndex + margin) -- bottom
+  || index == max 0 (currentSelectedIndex - margin) -- top
+
+listDrawMail :: AppState -> Int -> Bool -> Toggleable NotmuchMail -> Widget Name
+listDrawMail s index sel (toggled, a) =
     let widget = hBox
           -- NOTE: I believe that inserting a `str " "` is more efficient than
           -- `padLeft/Right (Pad 1)`.  This hypothesis should be tested.
@@ -86,10 +99,13 @@ listDrawMail s sel (toggled, a) =
           , fillLine
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
-    in withAttr (renderListAttr a s sel toggled) widget
+        curSelectedIndex = maybe 0 id (view (asThreadsView . miListOfMails . L.listSelectedL) s)
+        ll = view (asThreadsView . miMails . listLength) s
+        widget' = if needsMargin defaultMargin index curSelectedIndex ll then visible widget else widget
+    in withAttr (renderListAttr a s sel toggled) widget'
 
-listDrawThread :: AppState -> Bool -> Bool -> Toggleable NotmuchThread -> Widget Name
-listDrawThread s foc sel (toggled, a) =
+listDrawThread :: AppState -> Bool -> Int -> Bool -> Toggleable NotmuchThread -> Widget Name
+listDrawThread s foc index sel (toggled, a) =
     let widget = hBox
           [ txt $ formatDate (view thDate a) (view asLocalTime s)
           , padLeft (Pad 1)
@@ -103,9 +119,12 @@ listDrawThread s foc sel (toggled, a) =
           , fillLine
           ]
         tagReplacements = view (asConfig . confIndexView . ivTagReplacementMap) s
+        curSelectedIndex = maybe 0 id (view (asThreadsView . miListOfThreads . L.listSelectedL) s)
+        ll = view (asThreadsView . miThreads . listLength) s
+        widget' = if needsMargin defaultMargin index curSelectedIndex ll then visible widget else widget
     in withAttr (renderListAttr a s sel toggled)
        . (if sel && foc then putCursor ListOfMails (Location (0, 0)) else id) $
-       widget
+       widget'
 
 -- | Creates a widget attribute based on list item states: whether the
 -- list item is new, currently selected (a.k.a focused) or
