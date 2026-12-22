@@ -1733,19 +1733,24 @@ initialCompose mailboxes =
 newComposeFromMail :: CharsetLookup -> Maybe MIMEMessage -> Compose
 newComposeFromMail charsets m =
   let subject =
-        preview (_Just . headers . at "subject" . _Just . to decodeLenient) m
-      from = preview (_Just . headers . at "from" . _Just . to decodeLenient) m
-      to' = preview (_Just . headers . at "to" . _Just . to decodeLenient) m
-      cc = preview (_Just . headers . at "cc" . _Just . to decodeLenient) m
-      bcc = preview (_Just . headers . at "bcc" . _Just . to decodeLenient) m
+        preview (_Just . headerSubject charsets . _Just) m
+      addressHeader name optic =
+        case fold $ preview (_Just . optic) m of
+          -- Preserve unparseable headers rather than silently dropping addresses.
+          [] -> fold $ preview (_Just . headers . at name . _Just . to decodeLenient) m
+          addresses -> AddressText.renderAddresses addresses
+      from = addressHeader "from" (headerFrom charsets)
+      to' = addressHeader "to" (headerTo charsets)
+      cc = addressHeader "cc" (headerCC charsets)
+      bcc = addressHeader "bcc" (headerBCC charsets)
       attachments' =
         view vector $ toMIMEMessage charsets <$> toListOf (_Just . entities) m
       orEmpty = view (non "")
    in Compose
-        (statefulEditor $ E.editorText ComposeFrom (Just 1) (orEmpty from))
-        (statefulEditor $ E.editorText ComposeTo (Just 1) (orEmpty to'))
-        (statefulEditor $ E.editorText ComposeCc (Just 1) (orEmpty cc))
-        (statefulEditor $ E.editorText ComposeBcc (Just 1) (orEmpty bcc))
+        (statefulEditor $ E.editorText ComposeFrom (Just 1) from)
+        (statefulEditor $ E.editorText ComposeTo (Just 1) to')
+        (statefulEditor $ E.editorText ComposeCc (Just 1) cc)
+        (statefulEditor $ E.editorText ComposeBcc (Just 1) bcc)
         (statefulEditor $ E.editorText ComposeSubject (Just 1) (orEmpty subject))
         (L.list ComposeListOfAttachments attachments' 1)
         initialDraftConfirmDialog

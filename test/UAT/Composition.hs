@@ -25,6 +25,7 @@ module UAT.Composition
   ( testAbortsCompositionIfEditorExits
   , testCursorPositionedEndOnReply
   , testDiscardsMail
+  , testEditAsNewDecodesNonASCIIHeaders
   , testEditingMailHeaders
   , testFromAddressIsProperlyReset
   , testGroupReply
@@ -45,12 +46,17 @@ import Data.Char (chr)
 import System.FilePath.Posix ((</>))
 import Data.List (sort)
 import qualified Data.ByteString.Char8 as B
+import qualified Data.ByteString.Lazy as LB
+import qualified Data.Text as Text
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
 
 import Control.Lens (view)
+import Data.MIME
+  ( defaultCharsets, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
 import System.Directory (listDirectory)
-import Test.Tasty.HUnit (assertEqual)
+import System.Process.Typed (byteStringInput, proc, readProcess_, setStdin)
+import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Test.Tasty.Tmux
 
 
@@ -606,6 +612,54 @@ testReplyRendersNonASCIIHeadersCorrectly =
     step "exit vim"
     sendLine ": x" (Substring "Attachments") >>= put
     assertRegexS $ T.encodeUtf8 "To: \"Róman Joost\" <roman@bromeco.de>"
+
+
+testEditAsNewDecodesNonASCIIHeaders :: PurebredTestCase
+testEditAsNewDecodesNonASCIIHeaders =
+  purebredTmuxSession "edit as new decodes non-ASCII headers" $ \step -> do
+    notmuchcfg <- view envNotmuchConfig
+    let original = B.unlines
+          [ "From: =?utf-8?B?UsOzbWFu?= Joost <from@example.test>"
+          , "To: =?utf-8?Q?R=C3=B3man_Joost?= <to@example.test>"
+          , "Cc: =?utf-8?B?UsOzbWFu?= Joost <cc@example.test>"
+          , "Bcc: =?utf-8?Q?R=C3=B3man_Joost?= <bcc@example.test>"
+          , "Subject: =?utf-8?Q?R=C3=A9sum=C3=A9?="
+          , "Message-ID: <edit-as-new-utf8@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , "Edit as new with encoded headers"
+          ]
+    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+      proc "notmuch" ["--config=" <> notmuchcfg, "insert", "--folder", "utf8", "--create-folder"]
+    startApplication
+    findMail step "id:edit-as-new-utf8@example.test"
+
+    step "open mail"
+    sendKeys "Enter" (Substring "Edit as new with encoded headers")
+
+    step "edit as new"
+    sendKeys "e" (Substring "ComposeView-Attachments") >>= put
+    assertSubstringS $ T.encodeUtf8 "From: \"Róman Joost\" <from@example.test>"
+    assertSubstringS $ T.encodeUtf8 "To: \"Róman Joost\" <to@example.test>"
+    assertSubstringS $ T.encodeUtf8 "Cc: \"Róman Joost\" <cc@example.test>"
+    assertSubstringS $ T.encodeUtf8 "Bcc: \"Róman Joost\" <bcc@example.test>"
+    assertSubstringS $ T.encodeUtf8 "Subject: Résumé"
+
+    step "send mail"
+    sendKeys "y" (Substring "Query")
+    testdir <- view envConfigDir
+    sent <- liftIO $ B.readFile (testdir </> "sentMail")
+    liftIO $ case (parseMail original, parseMail sent) of
+      (Right expected, Right actual) -> do
+        assertEqual "From" (view (headerFrom defaultCharsets) expected) (view (headerFrom defaultCharsets) actual)
+        assertEqual "To" (view (headerTo defaultCharsets) expected) (view (headerTo defaultCharsets) actual)
+        assertEqual "Cc" (view (headerCC defaultCharsets) expected) (view (headerCC defaultCharsets) actual)
+        assertEqual "Bcc" (view (headerBCC defaultCharsets) expected) (view (headerBCC defaultCharsets) actual)
+        assertEqual "Subject" (view (headerSubject defaultCharsets) expected)
+          (Text.stripEnd <$> view (headerSubject defaultCharsets) actual)
+      (Left err, _) -> assertFailure $ "original message: " <> err
+      (_, Left err) -> assertFailure $ "sent message: " <> err
 
 
 testGroupReply :: PurebredTestCase
