@@ -69,6 +69,8 @@ data Name
   | ButtonKeep
   | ButtonDiscard
   | ButtonCloseAttachment
+  | ButtonCloseAbout
+  | AboutBody
   | ListOfFiles
   | ListOfMails
   | ListOfThreads

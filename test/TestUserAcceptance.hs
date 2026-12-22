@@ -87,6 +87,8 @@ import UAT.Navigation
   , testThreadSortStatus
   , testCycleThreadSort
   , testReadingProgress
+  , testAboutDialog
+  , testAboutDialogSmallTerminal
   )
 import UAT.Search
   ( testCancelPendingSearch
@@ -141,6 +143,8 @@ main = do
       , testThreadSortStatus "SortUnsorted" "unsorted"
       , testCycleThreadSort
       , testReadingProgress
+      , testAboutDialog
+      , testAboutDialogSmallTerminal
       , testMailBoundaryNavigationPreservesScroll
       , testUserCanManipulateNMQuery
       , testUserCanSwitchBackToIndex

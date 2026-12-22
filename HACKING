@@ -33,6 +33,31 @@ communication is the key here rather than hacking away.
   tainted, indicating that it must be sanitised before use.
   (The test suite is excepted from this policy.)
 
+## Preparing release credits
+
+Before tagging a release, list contributors since the latest reachable tag:
+
+    $ cabal run -v0 purebred-release-authors
+
+The tool prints one name per line without editing any files. Run it in the
+repository (or a subdirectory). It selects the nearest tag reachable from
+`HEAD`, as reported by `git describe --tags --abbrev=0`, and lists contributions
+after that tag through `HEAD`. With no reachable tags it uses all history.
+Run it before creating the new release tag; at a tagged `HEAD` the range is empty.
+Credits include commit authors and `Co-authored-by` trailers, honour Git's mailmap, and
+are deduplicated and sorted by name. Non-commit contributions should be credited
+separately in the release notes.
+
+The About dialog lists Fraser Tweedale and Róman Joost separately as authors;
+their names are excluded from the contributor list, not from the
+release data.
+
+Update `src/Purebred/ReleaseContributors.hs` with those names and commit it
+alongside the version and changelog updates. Recheck the list if further
+contributions are added before the release.
+Normal builds, source distributions and the running application do not need
+Git to display credits.
+
 ## Updating Haskell CI
 
 The development shell pins haskell-ci 0.19.20250821, matching the

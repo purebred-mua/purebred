@@ -37,6 +37,7 @@ browseThreadsKeybindings =
     , Keybinding (V.EvKey (V.KChar '`') []) (switchView @'Threads @'ManageThreadTagsEditor)
     , Keybinding (V.EvKey (V.KChar '\t') []) switchComposeEditor
     , Keybinding (V.EvKey (V.KChar '?') []) (switchView @'Help @'ScrollingHelpView)
+    , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'j') []) listDown
     , Keybinding (V.EvKey (V.KChar 'k') []) listUp
     , Keybinding (V.EvKey V.KDown []) listDown

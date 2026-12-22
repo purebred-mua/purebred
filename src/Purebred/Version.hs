@@ -20,12 +20,14 @@
 module Purebred.Version
   ( version
   , userAgent
+  , releaseContributors
   ) where
 
 import qualified Data.Text as T
 import Data.Version (showVersion)
 
 import Paths_purebred (version)
+import Purebred.ReleaseContributors (releaseContributors)
 
 userAgent :: T.Text
 userAgent = "purebred/" <> T.pack (showVersion version)

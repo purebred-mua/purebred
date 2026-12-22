@@ -40,6 +40,7 @@ module Purebred.UI.Actions (
   -- ** Brick Event Loop Actions
   -- $brick_actions
   , quit
+  , showAbout
   , edit
   , invokeEditor
   , openWithCommand
@@ -864,6 +865,12 @@ instance HasViewName 'FileBrowser where
 --
 quit :: Action v ctx ()
 quit = Action ["quit the application"] Brick.halt
+
+-- | Show release information without changing the current view or focus.
+showAbout :: Action v ctx ()
+showAbout = Action ["show About Purebred"] $ do
+  assign asAboutVisible True
+  Brick.vScrollToBeginning (Brick.viewportScroll AboutBody)
 
 -- | Suspends Purebred and invokes the configured editor.
 --

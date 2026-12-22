@@ -20,7 +20,7 @@
 module TestActions (tests) where
 
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Brick.BChan (BChan, newBChan, readBChan, writeBChan)
 import qualified Brick.Widgets.Edit as E
 import Control.Lens (at, set, to, view)
@@ -36,11 +36,18 @@ import Purebred.Types
 import Purebred.UI.Actions (listLengthNotifier, newComposeFromMail)
 import Purebred.UI.Views (swapWidget)
 import Purebred.UI.Widgets (editEditorL)
+import Purebred.UI.About (authors, aboutContributors)
+import Purebred.Version (releaseContributors)
 
 
 tests :: TestTree
 tests = testGroup "action tests"
   [ testSwapBottom
+  , testCase "About credits distinguish authors from release contributors" $ do
+      authors @?= ["Fraser Tweedale", "Róman Joost"]
+      assertBool "authors must not be repeated in the contributor list"
+        (all (`notElem` authors) aboutContributors)
+      aboutContributors @?= filter (`notElem` authors) releaseContributors
   , testDraftAddressLoading
   , testCase "list length notifier coalesces while channel is full" $ do
       chan <- newBChan 1

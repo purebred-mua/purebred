@@ -29,6 +29,7 @@ import Purebred.Types
 fileBrowserKeybindings :: [Keybinding 'FileBrowser 'ListOfFiles]
 fileBrowserKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (switchView @'ComposeView @'ComposeListOfAttachments)
+    , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'q') []) (switchView @'ComposeView @'ComposeListOfAttachments)
     , Keybinding (V.EvKey (V.KChar ':') []) (switchView @'FileBrowser @'ManageFileBrowserSearchPath)
     , Keybinding (V.EvKey V.KEnter []) createAttachments

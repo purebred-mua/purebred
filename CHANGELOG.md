@@ -7,6 +7,8 @@ will be assigned a version and date when the first release is prepared.
 
 ### Added
 
+- An About dialog (`F1`) showing the application version, authors and release
+  contributors.
 - Mutt-inspired terminal interface for searching and browsing email threads
   using notmuch.
 - Tag management for messages and threads, including bulk changes and undo/redo.

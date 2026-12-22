@@ -75,6 +75,7 @@ displayMailKeybindings =
           *> switchView @'ViewMail @'ScrollingMailView
         )
     , Keybinding (V.EvKey (V.KChar '?') []) (switchView @'Help @'ScrollingHelpView)
+    , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'r') []) (
         senderReply
         `focus` (

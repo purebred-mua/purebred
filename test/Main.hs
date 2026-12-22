@@ -23,6 +23,7 @@ import qualified TestProcess
 import qualified TestTagParser
 import qualified TestAddressBook
 import qualified TestHaskeline
+import qualified TestReleaseAuthors
 
 main :: IO ()
 main = defaultMain $ testGroup "unit tests"
@@ -32,5 +33,6 @@ main = defaultMain $ testGroup "unit tests"
   , TestProcess.tests
   , TestAddressBook.addressbookTests
   , TestHaskeline.tests
+  , TestReleaseAuthors.tests
   , LazyVector.tests
   ]

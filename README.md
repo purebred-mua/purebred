@@ -37,6 +37,12 @@ arbitrary Haskell code.
 
 See the [changelog](CHANGELOG.md) for release notes and known limitations.
 
+Press `F1` in the thread list, mail view, attachment composer, file browser or
+help view to open About Purebred, showing the version, authors and release
+contributors. On smaller terminals, use `Up`/`Down`, `PageUp`/`PageDown` or
+`Home`/`End` to scroll through the credits.
+Press `Enter`, `Esc` or `q` to close it and return to the same view.
+
 ## Requirements
 
 - GHC >= 9.10
