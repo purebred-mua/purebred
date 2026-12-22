@@ -44,6 +44,7 @@ import UAT.Composition
   , testDiscardsMail
   , testKeepDraftMail
   , testEditingMailHeaders
+  , testEditAsNewDecodesNonASCIIHeaders
   , testRepliesToMailSuccessfully
   , testFromAddressIsProperlyReset
   , testUserCanAbortMailComposition
@@ -149,6 +150,7 @@ main = do
       , testMailcapViewerCanBeClosed
       , testPipeEntitiesSuccessfully
       , testEditingMailHeaders
+      , testEditAsNewDecodesNonASCIIHeaders
       , testShowsInvalidCompositionInput
       , testShowsInvalidTaggingInput
       , testKeepDraftMail
