@@ -185,7 +185,7 @@ testOpenEntitiesSuccessfully = purebredTmuxSession "open entities successfully" 
     sendKeys "v" (Substring "text/plain")
 
     step "open one entity"
-    sendKeys "o" (Substring "Open With")
+    sendKeys "o" (Substring "Open attachment")
     sendLine viewer (Substring "Close viewer")
 
     step "unbound keys are consumed by the dialog"
@@ -199,7 +199,7 @@ testOpenEntitiesSuccessfully = purebredTmuxSession "open entities successfully" 
     sendKeys "v" (Substring "text/plain")
 
     step "resume and open the command editor again"
-    sendKeys "o" (Substring "Open With")
+    sendKeys "o" (Substring "Open attachment")
     sendKeys "C-u" Unconditional
     sendLine viewer (Substring "Close viewer")
     sendKeys "Escape" (Not (Substring "Attachment viewer"))
@@ -215,7 +215,7 @@ testAttachmentViewerExits = purebredTmuxSession "attachment viewer exits automat
     startApplication
     sendKeys "Enter" (Substring "This is a test mail for purebred")
     sendKeys "v" (Substring "text/plain")
-    sendKeys "o" (Substring "Open With")
+    sendKeys "o" (Substring "Open attachment")
     sendLine viewer (Substring "Close viewer")
 
     step "viewer exits without user cancelling"
@@ -271,13 +271,13 @@ testOpenCommandDoesNotKillPurebred = purebredTmuxSession "open attachment does n
     sendKeys "v" (Substring "text/plain")
 
     step "open with"
-    sendKeys "o" (Substring "Open With")
+    sendKeys "o" (Substring "Open attachment")
 
     step "Open with bogus command"
     sendLine "asdfasdfasdf" (Substring "ProcessError")
 
     step "the editor resumes after a failed command"
-    sendKeys "o" (Substring "Open With")
+    sendKeys "o" (Substring "Open attachment")
     sendKeys "C-u" Unconditional
     sendKeys "anotherNonexistentCommand" (Substring "anotherNonexistentCommand")
     sendKeys "Escape" (Substring "text/plain")

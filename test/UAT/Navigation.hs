@@ -26,11 +26,125 @@ module UAT.Navigation
   , testUserCanManipulateNMQuery
   , testUserCanMoveBetweenThreads
   , testUserCanSwitchBackToIndex
+  , testStatusbarContext
+  , testReadingProgress
   ) where
 
 import UAT.Common
 
+import Control.Lens (view)
+import Control.Monad (replicateM_)
+import Control.Monad.IO.Class (liftIO)
+import qualified Data.Text.Encoding as T
+import System.Process.Typed (proc, runProcess_)
 import Test.Tasty.Tmux
+
+
+testReadingProgress :: PurebredTestCase
+testReadingProgress = purebredTmuxSession "message reading progress" $
+  \step -> do
+    startApplication
+    session <- view envSessionName
+    let resize width height = liftIO $ runProcess_ $ proc "tmux"
+          ["resize-window", "-t", session, "-x", show (width :: Int), "-y", show (height :: Int)]
+        top = Regex "Message 1 of 2[[:space:]]+\\[-{20}\\] Top"
+        percentage = Regex "Message 1 of 2[[:space:]]+\\[#{1,19}-{1,19}\\] ([1-9]|[1-9][0-9])%"
+        secondTop = Regex "Message 2 of 2[[:space:]]+\\[-{20}\\] Top"
+    resize 80 20
+
+    step "opening a long message starts at the top"
+    sendKeys "Down" (Substring "Thread 2 of 5")
+    sendKeys "Down" (Substring "Thread 3 of 5")
+    sendKeys "Enter" top
+
+    step "page scrolling updates progress immediately in both directions"
+    sendKeys "Space" percentage
+    sendKeys "BSpace" top
+
+    step "body search retains reading progress"
+    sendKeys "/" (Regex "Find in message \\| Message 1 of 2[[:space:]]+\\[-{20}\\] Top")
+    sendKeys "Escape" top
+
+    step "the bar shrinks and then falls back to text on narrow terminals"
+    resize 50 20
+    waitForCondition
+      (Regex "Message 1 of 2[[:space:]]+\\[-{8,19}\\] Top") defaultRetries defaultBackoff
+    resize 40 20
+    waitForCondition (Substring "Message 1 of 2 | Top") defaultRetries defaultBackoff
+    snapshot
+    assertConditionS (Not (Regex "\\[[#-]{8,20}\\]"))
+    assertSubstringS (T.encodeUtf8 "\x21b6 0 0 \x21b7")
+    resize 80 20
+    waitForCondition top defaultRetries defaultBackoff
+
+    step "scrolling to the end shows Bottom"
+    replicateM_ 30 (sendKeys "Space" Unconditional)
+    waitForCondition
+      (Regex "Message 1 of 2[[:space:]]+\\[#{20}\\] Bottom") defaultRetries defaultBackoff
+
+    step "resizing recalculates progress without another keypress"
+    resize 80 200
+    waitForCondition top defaultRetries defaultBackoff
+    resize 80 20
+    waitForCondition top defaultRetries defaultBackoff
+
+    step "changing messages resets progress"
+    sendKeys "Space" percentage
+    sendKeys "j" secondTop
+
+    step "attachment focus hides reading progress"
+    sendKeys "v" (Substring "Attachment 1 of")
+    snapshot
+    assertConditionS (Not (Regex "\\[[#-]{8,20}\\]"))
+    sendKeys "q" secondTop
+
+    step "returning to the thread list hides reading progress"
+    sendKeys "Escape" (Substring "Thread 3 of 5")
+    snapshot
+    assertConditionS (Not (Regex "\\[[#-]{8,20}\\]"))
+
+
+testStatusbarContext :: PurebredTestCase
+testStatusbarContext = purebredTmuxSession "status bar preserves editor context" $
+  \step -> do
+    startApplication
+    snapshot
+    assertSubstringS "Thread 1 of 5"
+    assertConditionS (Not (Substring "Thread 1 of 5 |"))
+
+    step "search keeps the thread position"
+    sendKeys ":" (Substring "Search mail | Thread 1 of 5")
+    sendKeys "Escape" (Substring "Thread 1 of 5")
+
+    step "tagging names the current thread as its target"
+    sendKeys "`" (Substring "Tag current thread")
+    sendKeys "Escape" (Substring "Thread 1 of 5")
+
+    step "message context does not repeat the visible subject"
+    sendKeys "Enter" (Substring "Message 1 of 1")
+    snapshot
+    assertRegexS "Message 1 of 1[[:space:]]+\\[-{20}\\] Top"
+    sendKeys "`" (Substring "Tag current message")
+    sendKeys "Escape" (Substring "Message 1 of 1")
+
+    step "body search keeps the message position"
+    sendKeys "/" (Substring "Find in message | Message 1 of 1")
+    sendKeys "Escape" (Substring "Message 1 of 1")
+
+    step "narrow terminals retain counters on the same row"
+    waitForCondition (Regex "New: [1-9]") defaultRetries defaultBackoff
+    session <- view envSessionName
+    liftIO $ runProcess_ $ proc "tmux"
+      ["resize-window", "-t", session, "-x", "40", "-y", "24"]
+    waitForCondition
+      (Regex "Message 1 of 1[^\n]*New: [1-9]") defaultRetries defaultBackoff
+
+    step "composition hides unrelated mail counters"
+    sendKeys "Escape" (Substring "Thread ")
+    sendKeys "m" (Substring "Compose: From")
+    snapshot
+    assertConditionS (Not (Substring "New:"))
+    assertSubstringS (T.encodeUtf8 "\x21b6 0 0 \x21b7")
 
 
 testUserCanMoveBetweenThreads :: PurebredTestCase
@@ -77,14 +191,14 @@ testUserCanManipulateNMQuery =
           sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] []))
 
           step "search for non existing tags yielding no results"
-          sendLine "does not match anything" (Substring "No items")
+          sendLine "does not match anything" (Substring "No threads")
 
           step "search for mail correctly tagged"
           sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "does"))
           sendKeys "C-u" (Regex (buildAnsiRegex [] ["39"] []))
 
           step "enter new tag"
-          sendLine "tag:replied" (Substring "Item 1 of 1")
+          sendLine "tag:replied" (Substring "1 of 1")
 
           step "open thread"
           sendKeys "Enter" (Substring "This is Purebred")

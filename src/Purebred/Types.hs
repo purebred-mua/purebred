@@ -51,8 +51,10 @@ module Purebred.Types
   , miMailTagsEditor
   , miThreadTagsEditor
   , miThreads
+  , miMarkedThreads
   , miNewMail
   , miMails
+  , miMarkedMails
   , NotmuchMail(..)
   , mailSubject
   , mailFrom
@@ -304,6 +306,8 @@ listLength f (ListWithLength a b) = (\b' -> ListWithLength a b') <$> f b
 data ThreadsView = ThreadsView
     { _miListOfMails  :: ListWithLength V.Vector (Toggleable NotmuchMail)
     , _miListOfThreads :: ListWithLength Items (Toggleable NotmuchThread)
+    , _miMarkedMails :: !Int
+    , _miMarkedThreads :: !Int
     , _miListOfThreadsGeneration :: Generation
     , _miListNotifier :: Maybe ThreadId
     , _miSearchThreadsEditor :: HB.Widget Name PurebredEvent
@@ -317,6 +321,12 @@ miMails = lens _miListOfMails (\m v -> m { _miListOfMails = v })
 
 miThreads :: Lens' ThreadsView (ListWithLength Items (Toggleable NotmuchThread))
 miThreads = lens _miListOfThreads (\m v -> m { _miListOfThreads = v})
+
+miMarkedMails :: Lens' ThreadsView Int
+miMarkedMails = lens _miMarkedMails (\m n -> m { _miMarkedMails = n })
+
+miMarkedThreads :: Lens' ThreadsView Int
+miMarkedThreads = lens _miMarkedThreads (\m n -> m { _miMarkedThreads = n })
 
 miListOfMails :: Lens' ThreadsView (L.GenericList Name V.Vector (Toggleable NotmuchMail))
 miListOfMails = miMails . listList

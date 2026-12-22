@@ -120,7 +120,7 @@ testAddAttachments = purebredTmuxSession "use file browser to add attachments" $
     sendKeys "Enter" (Substring lastFile)
 
     step "up to select mail body"
-    sendKeys "Up" (Substring "Item 1 of 2")
+    sendKeys "Up" (Substring "1 of 2")
 
     -- edit the mail body a few times to check if the code not mistakenly adds
     -- the same mail body as an attachment
@@ -146,16 +146,16 @@ testAddAttachments = purebredTmuxSession "use file browser to add attachments" $
     sendKeys "Escape" (Substring "foo")
 
     step "exit vim"
-    sendKeys ": x\r" (Substring "Item 1 of 2")
+    sendKeys ": x\r" (Substring "1 of 2")
 
     -- try removing attachments
     step "select the attachment"
-    sendKeys "Down" (Substring "Item 2 of 2") >>= put
+    sendKeys "Down" (Substring "2 of 2") >>= put
     assertRegexS (buildAnsiRegex [] ["43"] [] <> "[[:space:]]A[[:space:]]" <> lastFile)
 
     step "remove the attachment"
     sendKeys "D" (Not (Substring lastFile)) >>= put
-    assertSubstringS "Item 1 of 1"
+    assertSubstringS "1 of 1"
 
     step "try to remove the last attachment"
     sendKeys "D" (Substring "You may not remove the only attachment")
@@ -174,7 +174,7 @@ testAddAttachments = purebredTmuxSession "use file browser to add attachments" $
     sendKeys "Up" (Regex $ buildAnsiRegex [] [] ["43"] <> secondLastFile)
 
     step "add selected files"
-    out <- sendKeys "Enter" (Substring "Item 3 of 3")
+    out <- sendKeys "Enter" (Substring "3 of 3")
     assertSubstring secondLastFile out
 
     step "send mail"

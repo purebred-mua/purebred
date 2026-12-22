@@ -80,7 +80,7 @@ testAbortsCompositionIfEditorExits = purebredTmuxSession "aborts composition if 
 
     -- check reply
     step "Navigate second mail"
-    sendKeys "Down" (Substring "Item 2 of 5")
+    sendKeys "Down" (Substring "2 of 5")
 
     step "View mail"
     sendKeys "Enter" (Substring "HOLY PUREBRED")
@@ -96,7 +96,7 @@ testAbortsCompositionIfEditorExits = purebredTmuxSession "aborts composition if 
     sendKeys "Enter" (Substring "Editor exited abnormally")
 
     step "back to thread list"
-    sendKeys "Escape" (Substring "Item 2 of 5")
+    sendKeys "Escape" (Substring "2 of 5")
 
 -- https://github.com/purebred-mua/purebred/issues/395
 
@@ -110,7 +110,7 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "query for receiver"
-    sendLine "to:frase" (Substring "Item 1 of 2")
+    sendLine "to:frase" (Substring "1 of 2")
 
     step "view mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
@@ -119,15 +119,15 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     sendKeys "e" (Substring "Testmail with whitespace in the subject")
 
     step "navigate to latest attachment"
-    sendKeys "Down" (Substring "Item 2 of 2") >>= put
+    sendKeys "Down" (Substring "2 of 2") >>= put
     assertSubstringS "text/html"
 
     step "Remove HTML part"
     sendKeys "D" (Not (Substring "text/html")) >>= put
-    assertSubstringS "Item 1 of 1"
+    assertSubstringS "1 of 1"
 
     step "send mail"
-    sendKeys "y" (Substring "Item 1 of 2")
+    sendKeys "y" (Substring "1 of 2")
 
     step "check current first mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred") >>= put
@@ -135,9 +135,9 @@ testReloadsThreadListAfterReply = purebredTmuxSession "reloads list of threads" 
     assertSubstringS "Date: Thu, 17 Aug"
 
     step "update list of threads"
-    sendKeys "Escape" (Substring "Item 1 of 2")
+    sendKeys "Escape" (Substring "1 of 2")
     sendKeys ":" Unconditional
-    sendKeys "Enter" (Substring "Item 1 of 3")
+    sendKeys "Enter" (Substring "1 of 3")
 
     step "open first mail"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
@@ -188,14 +188,14 @@ testShowsInvalidCompositionInput = purebredTmuxSession "shows errors when compos
     sendKeys "<" (Substring "Failed reading")
 
     step "continue"
-    sendKeys "BSpace" (Substring "Purebred: (0,27)")
+    sendKeys "BSpace" (Substring "Compose: From")
     sendKeys "Enter" (Substring "To:")
 
     step "trigger error"
     sendKeys "," (Substring "Failed reading")
 
     step "continue"
-    sendKeys "BSpace" (Substring "Purebred: (0,0)")
+    sendKeys "BSpace" (Substring "Compose: To")
     sendKeys "Enter" (Substring "Subject:")
 
     step "leave empty subject"
@@ -219,7 +219,7 @@ testShowsInvalidCompositionInput = purebredTmuxSession "shows errors when compos
     sendKeys "," (Substring "Failed reading: unexpected ',' at offset 27")
 
     step "abort editing"
-    sendKeys "C-g" (Substring "ComposeView-Attachments")
+    sendKeys "C-g" (Substring "Compose | Part")
 
     step "focus to field"
     sendKeys "t" (Regex $ "To:[[:space:]]" <> buildAnsiRegex [] ["37"] [])
@@ -228,7 +228,7 @@ testShowsInvalidCompositionInput = purebredTmuxSession "shows errors when compos
     sendKeys "," (Substring "Failed reading")
 
     step "abort editing"
-    sendKeys "C-g" (Substring "ComposeView-Attachments")
+    sendKeys "C-g" (Substring "Compose | Part")
   
 
 
@@ -275,7 +275,7 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter new tag"
-    sendLine "tag:draft" (Substring "Item 1 of 1")
+    sendLine "tag:draft" (Substring "1 of 1")
 
     step "view mail"
     sendKeys "Enter" (Substring "Draft mail subject")
@@ -330,7 +330,7 @@ testEditingMailHeaders = purebredTmuxSession "user can edit mail headers" $
     step "user can change from header"
     sendKeys "f" (Regex $ "From: " <> buildAnsiRegex [] ["37"] [] <> "\"Joe Bloggs\" <joe@foo.test>")
 
-    let lastLineIsStatusLine = Regex "Purebred:.*ComposeView-Attachments[[:space:]]+$^$"
+    let lastLineIsStatusLine = Regex "Compose \\| Part.*[[:space:]]+$^$"
     step "append an email"
     sendLine ", testuser@foo.test" lastLineIsStatusLine
       >>= assertSubstring "From: \"Joe Bloggs\" <joe@foo.test>, testuser@foo.test"
@@ -343,7 +343,7 @@ testEditingMailHeaders = purebredTmuxSession "user can edit mail headers" $
       >>= assertSubstring "To: user@to.test, testuser@foo.test"
 
     step "user can add cc header"
-    sendKeys "c" (Substring "Cc")
+    sendKeys "c" (Substring "Compose: Cc")
 
     step "enter cc: email"
     sendLine "user@cc.test" lastLineIsStatusLine
@@ -357,7 +357,7 @@ testEditingMailHeaders = purebredTmuxSession "user can edit mail headers" $
       >>= assertSubstring "Cc: user@cc.test, testuser@foo.test"
 
     step "user can add bcc header"
-    sendKeys "b" (Substring "Bcc")
+    sendKeys "b" (Substring "Compose: Bcc")
 
     step "enter bcc: email"
     sendLine "user@bcc.test" lastLineIsStatusLine
@@ -412,7 +412,7 @@ testRepliesToMailSuccessfully = purebredTmuxSession "replies to mail successfull
     sendKeys "Escape" Unconditional
 
     step "exit vim"
-    sendLine ": x" (Substring "Item 1 of 1")
+    sendLine ": x" (Substring "1 of 1")
 
     step "send mail"
     sendKeys "y" (Substring "Query")
@@ -601,7 +601,7 @@ testReplyRendersNonASCIIHeadersCorrectly =
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for msg <1234@url>"
-    sendLine "id:1234@url" (Substring "Item 1 of 1")
+    sendLine "id:1234@url" (Substring "1 of 1")
 
     step "open thread"
     sendKeys "Enter" (Substring "Beginning of large text")
@@ -639,7 +639,7 @@ testEditAsNewDecodesNonASCIIHeaders =
     sendKeys "Enter" (Substring "Edit as new with encoded headers")
 
     step "edit as new"
-    sendKeys "e" (Substring "ComposeView-Attachments") >>= put
+    sendKeys "e" (Substring "Compose | Part") >>= put
     assertSubstringS $ T.encodeUtf8 "From: \"Róman Joost\" <from@example.test>"
     assertSubstringS $ T.encodeUtf8 "To: \"Róman Joost\" <to@example.test>"
     assertSubstringS $ T.encodeUtf8 "Cc: \"Róman Joost\" <cc@example.test>"
@@ -673,7 +673,7 @@ testGroupReply =
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for msg <20170817035004.55C4580B8F@host.example>"
-    sendLine "id:20170817035004.55C4580B8F@host.example" (Substring "Item 1 of 1")
+    sendLine "id:20170817035004.55C4580B8F@host.example" (Substring "1 of 1")
 
     step "open thread"
     sendKeys "Enter" (Substring "This is a test mail for purebred")
@@ -698,7 +698,7 @@ testSenderAttachmentReply =
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "search for multipart message"
-    sendLine "multipart/mixed" (Substring "Item 1 of 1")
+    sendLine "multipart/mixed" (Substring "1 of 1")
 
     step "open thread"
     sendKeys "Enter" (Substring "Hello, this is a plain text version with a different body")

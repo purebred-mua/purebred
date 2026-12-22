@@ -223,7 +223,7 @@ startApplication = do
   -- start in a subshell so we can record the pid in order to
   -- gracefully shut the application down
   tmuxSendKeys LiteralKeys ("sh test" </> "UAT" </> "startApplication.sh\r")
-  void $ waitForCondition (Substring "Purebred: Item") defaultRetries defaultBackoff
+  void $ waitForCondition (Substring "Thread ") defaultRetries defaultBackoff
 
 gracefullyExitApplication :: (MonadReader Env m, MonadIO m) => m ()
 gracefullyExitApplication = do
@@ -250,7 +250,7 @@ findMail step query = do
   sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
   sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
   step "enter free text search"
-  sendLine query (Substring "Item 1 of 1")
+  sendLine query (Substring "1 of 1")
 
 assertEditorResetsToInitialValue ::
      HasTmuxSession testEnv

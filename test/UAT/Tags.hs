@@ -28,6 +28,7 @@ module UAT.Tags
   , testBulkActionsOnThreadsByKeybinding
   , testManageTagsOnMails
   , testManageTagsOnThreads
+  , testMarkedScope
   , testSetsMailToRead
   , testShowsInvalidTaggingInput
   , testUpdatesReadState
@@ -37,6 +38,70 @@ import UAT.Common
 
 import qualified Data.Text.Encoding as T
 import Test.Tasty.Tmux
+
+
+testMarkedScope :: PurebredTestCase
+testMarkedScope = purebredTmuxSession "marked counts and tagging scope" $
+  \step -> do
+    startApplication
+
+    step "mark threads independently of the highlighted item"
+    sendKeys "*" (Substring "Thread 2 of 5 | 1 marked")
+    sendKeys "*" (Substring "Thread 3 of 5 | 2 marked")
+    sendKeys "`" (Substring "Tag 2 marked threads")
+    sendKeys "Escape" (Substring "Thread 3 of 5 | 2 marked")
+
+    step "unmarking decrements the count"
+    sendKeys "Up" (Substring "Thread 2 of 5 | 2 marked")
+    sendKeys "*" (Substring "Thread 3 of 5 | 1 marked")
+    sendKeys "`" (Substring "Tag 1 marked thread")
+    sendKeys "Escape" (Substring "Thread 3 of 5 | 1 marked")
+    sendKeys "1" (Substring "Thread 1 of 5 | 1 marked")
+    sendKeys "*" (Substring "Thread 2 of 5")
+    sendKeys "`" (Substring "Tag current thread")
+    sendKeys "Escape" (Substring "Thread 2 of 5")
+
+    step "replacing search results clears thread marks"
+    sendKeys "*" (Substring "Thread 3 of 5 | 1 marked")
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "Enter" (Substring "Thread 1 of 5")
+    snapshot
+    assertConditionS (Not (Substring " marked"))
+
+    step "thread marks do not count as marked messages"
+    sendKeys "Down" (Substring "Thread 2 of 5")
+    sendKeys "Down" (Substring "Thread 3 of 5")
+    sendKeys "*" (Substring "Thread 4 of 5 | 1 marked")
+    sendKeys "Up" (Substring "Thread 3 of 5 | 1 marked")
+    sendKeys "Enter" (Substring "Message 1 of 2")
+    sendKeys "`" (Substring "Tag current message")
+    sendKeys "Escape" (Substring "Message 1 of 2")
+
+    step "message tagging uses marks rather than the highlighted item"
+    sendKeys "*" (Substring "Message 2 of 2 | 1 marked")
+    sendKeys "`" (Substring "Tag 1 marked message")
+    sendKeys "Escape" (Substring "Message 2 of 2 | 1 marked")
+    sendKeys "*" (Substring "Message 2 of 2 | 2 marked")
+    sendKeys "`" (Substring "Tag 2 marked messages")
+
+    step "completing a bulk tag operation clears its marks"
+    sendLine "+inbox" (Substring "Message 2 of 2")
+    snapshot
+    assertConditionS (Not (Substring " marked"))
+
+    step "changing threads clears message marks but retains thread marks"
+    sendKeys "*" (Substring "Message 2 of 2 | 1 marked")
+    sendKeys "J" (Substring "Message 1 of 1")
+    snapshot
+    assertConditionS (Not (Substring " marked"))
+    sendKeys "q" (Substring "Thread 4 of 5 | 1 marked")
+
+    step "an empty list has no marking or tagging target"
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "C-u" Unconditional
+    sendLine "tag:doesnotexist" (Substring "No threads")
+    sendKeys "*" (Substring "No threads")
+    sendKeys "`" (Substring "No threads to tag")
 
 
 testAbortedEditsResetState :: PurebredTestCase
@@ -96,8 +161,8 @@ testBulkActionsOnMailsByInput = purebredTmuxSession "perform bulk labeling on ma
     startApplication
 
     step "navigate to thread with two mails"
-    sendKeys "Down" (Substring "Item 2 of 5")
-    sendKeys "Down" (Substring "Item 3 of 5")
+    sendKeys "Down" (Substring "2 of 5")
+    sendKeys "Down" (Substring "3 of 5")
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet")
 
     step "toggle first mail"
@@ -110,6 +175,7 @@ testBulkActionsOnMailsByInput = purebredTmuxSession "perform bulk labeling on ma
     step "open mail tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
       >>= put
+    assertSubstringS "Tag 2 marked messages"
 
     -- guard against a case in which mails are already tagged with our test tag
     assertConditionS (Not (Substring "testTag"))
@@ -130,6 +196,7 @@ testBulkActionsOnMailsByInput = purebredTmuxSession "perform bulk labeling on ma
     assertConditionS (Not (Substring "Labels:"))
     -- Every toggled list item is now untoggled
     assertConditionS (Not (Substring "Marked"))
+    assertConditionS (Not (Substring " marked"))
 
 
 
@@ -146,6 +213,7 @@ testBulkActionsOnThreadsByInput = purebredTmuxSession "perform bulk labeling on 
     step "open thread tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
       >>= put
+    assertSubstringS "Tag 2 marked threads"
 
     -- guard against a case in which mails are already tagged with our test tag
     assertConditionS (Not (Substring "testTag"))
@@ -159,7 +227,8 @@ testBulkActionsOnThreadsByInput = purebredTmuxSession "perform bulk labeling on 
           <> buildAnsiRegex [] ["34"] [] <> "Aug'17.*testTag"
           <> buildAnsiRegex [] ["34"] [] <> "[[:space:]]+This is Purebred[[:space:]]+\n"
           )
-      )
+      ) >>= put
+    assertConditionS (Not (Substring " marked"))
     
 
 
@@ -182,7 +251,7 @@ testBulkActionsOnThreadsByKeybinding =
     sendKeys "*" (Regex $ selectedListItem <> "Feb'17.*WIP Refactor")
 
     step "Tag toggled list items using key binding"
-    sendKeys "a" (Substring "New: 4  ]")
+    sendKeys "a" (Substring "New: 4")
       -- untoggled
       >>= assertRegex (buildAnsiRegex [] ["37"] [] <> "Aug'17.*whitespace in the subject[[:space:]]+\n")
 
@@ -268,7 +337,7 @@ testManageTagsOnMails = purebredTmuxSession "manage tags on mails" $
       >>= assertSubstring "This is a test mail"
 
     step "go back to list of threads"
-    sendKeys "Escape" (Substring "List of Threads")
+    sendKeys "Escape" (Substring "Thread ")
 
     -- find newly tagged mail
     step "focus tag search"
@@ -299,11 +368,11 @@ testManageTagsOnThreads = purebredTmuxSession "manage tags on threads" $
     -- tag the thread as a whole with a new tag. All mails should keep their
     -- distinct tags, while having received a new tag.
     step "navigate to thread"
-    sendKeys "Down" (Substring "Item 2 of 5")
-    sendKeys "Down" (Substring "Item 3 of 5")
+    sendKeys "Down" (Substring "2 of 5")
+    sendKeys "Down" (Substring "3 of 5")
 
     step "show thread mails"
-    sendKeys "Enter" (Substring "ViewMail")
+    sendKeys "Enter" (Substring "Message ")
 
     step "open mail tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
@@ -312,7 +381,7 @@ testManageTagsOnThreads = purebredTmuxSession "manage tags on threads" $
     sendLine "+archive" (Substring "archive")
 
     step "move to second mail"
-    sendKeys "Down" (Substring "Item 2 of 2")
+    sendKeys "Down" (Substring "2 of 2")
 
     step "open mail tag editor"
     sendKeys "`" (Regex ("Labels:." <> buildAnsiRegex [] ["37"] []))
@@ -341,7 +410,7 @@ testManageTagsOnThreads = purebredTmuxSession "manage tags on threads" $
       <> buildAnsiRegex [] ["36"] [] <> "thread" <> buildAnsiRegex [] ["30"] []
 
     step "show thread mails"
-    sendKeys "Enter" (Substring "ViewMail")
+    sendKeys "Enter" (Substring "Message ")
 
     step "second mail shows old tag"
     sendKeys "Escape" $ Regex $
@@ -368,7 +437,7 @@ testSetsMailToRead = purebredTmuxSession "user can toggle read tag" $
     sendKeys "Enter" (Substring "This is a test mail for purebred")
 
     step "first unread mail is opened"
-    sendKeys "Escape" (Substring "List of Threads")
+    sendKeys "Escape" (Substring "Thread ")
       >>= assertRegex (buildAnsiRegex [] ["30"] [] <> ".*Testmail")
 
     step "show mail"

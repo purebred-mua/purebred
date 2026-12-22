@@ -156,8 +156,29 @@ A Purebred view consists of many widgets (e.g. a list, a status bar
 and an input field). A widget can receive focus and input. Views and
 widgets have unique identifiers in Purebred.
 
-Purebred shows the view name and the widget name in the lower right
-hand side of the status bar.
+The status bar describes the current activity using labels such as
+`Thread 1 of 5`, `Search mail`, `Tag current thread`, and `Compose: To`.
+Search and attachment editors retain the relevant item position instead
+of showing cursor coordinates. Queries, subjects, and directory paths stay
+in their existing widgets rather than being repeated in the status bar.
+Tag operations apply to marked threads or messages, or the current item
+if none are marked. Browsing shows how many items are marked, for example
+`Thread 3 of 5 | 2 marked`. The tag editor names the actual operation scope:
+`Tag 2 marked threads` or `Tag current thread`. When marks exist, the
+highlighted item is only included if it is also marked.
+
+While reading or searching within a message, the status bar also shows
+a compact progress bar between the current activity and the counters,
+labelled `Top`, a percentage of the available scrolling distance, or `Bottom`.
+On narrow terminals, only the text label is shown.
+Messages that fit entirely in the viewport show `Top` with an empty bar.
+
+The right-hand side keeps both undo/redo counts visible, including when
+they are zero. Nonzero new-mail counts are shown while browsing mail.
+The new-mail count is the number of messages matching
+the configured `nmHasNewMailSearch`, and is hidden when polling is disabled.
+Body-search matches are shown only while reading or searching a message.
+Notifications temporarily replace the status bar.
 
 == Keybindings
 

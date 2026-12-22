@@ -77,6 +77,8 @@ import UAT.Navigation
   , testCanJumpToFirstListItem
   , testUserCanManipulateNMQuery
   , testUserCanSwitchBackToIndex
+  , testStatusbarContext
+  , testReadingProgress
   )
 import UAT.Search
   ( testCancelPendingSearch
@@ -91,6 +93,7 @@ import UAT.Tags
   , testUpdatesReadState
   , testManageTagsOnMails
   , testManageTagsOnThreads
+  , testMarkedScope
   , testShowsInvalidTaggingInput
   , testSetsMailToRead
   )
@@ -123,6 +126,8 @@ main = do
 
     tests =
       [ testUserViewsMailSuccessfully
+      , testStatusbarContext
+      , testReadingProgress
       , testMailBoundaryNavigationPreservesScroll
       , testUserCanManipulateNMQuery
       , testUserCanSwitchBackToIndex
@@ -135,6 +140,7 @@ main = do
       , testHelp
       , testManageTagsOnMails
       , testManageTagsOnThreads
+      , testMarkedScope
       , testConfig
       , testUpdatesReadState
       , testCanJumpToFirstListItem

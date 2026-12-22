@@ -70,10 +70,10 @@ testCancelPendingSearch =
     liftIO $ setUpPendingSearchConfig confdir
     startApplication
     void $ waitForCondition
-      (Substring "Item 1 of 5") defaultRetries defaultBackoff
+      (Substring "1 of 5") defaultRetries defaultBackoff
 
     step "enter a query matching two threads"
-    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys ":" (Substring "Search mail")
     sendKeys "C-u" Unconditional
     sendKeys "frase@host.example" (Substring "frase@host.example")
 
@@ -84,7 +84,7 @@ testCancelPendingSearch =
 
     step "thread results agree with the restored submitted query"
     void $ waitForCondition
-      (Substring "Item 1 of 2") defaultRetries defaultBackoff
+      (Substring "1 of 2") defaultRetries defaultBackoff
 
 
 testReplacePendingSearch :: PurebredTestCase
@@ -96,7 +96,7 @@ testReplacePendingSearch =
     startApplication
 
     step "enter a query matching no threads"
-    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys ":" (Substring "Search mail")
     sendKeys "C-u" Unconditional
     sendKeys "tag:doesnotexist" (Substring "tag:doesnotexist")
 
@@ -107,7 +107,7 @@ testReplacePendingSearch =
 
     step "the pending query does not overwrite the related search results"
     void $ waitForCondition
-      (Substring "Item 1 of 2") defaultRetries defaultBackoff
+      (Substring "1 of 2") defaultRetries defaultBackoff
 
 
 testSearchRelated :: PurebredTestCase
@@ -116,24 +116,24 @@ testSearchRelated = purebredTmuxSession "searches related" $
     startApplication
 
     waitForCondition
-      (Substring "Item 1 of 5") defaultRetries defaultBackoff >>= put
+      (Substring "1 of 5") defaultRetries defaultBackoff >>= put
     assertRegexS (buildAnsiRegex ["37"] ["43"] [] <> "Aug'17 frase@host.exa")
 
     step "search related"
-    sendKeys "+" (Substring "Item 1 of 2") >>= put
+    sendKeys "+" (Substring "1 of 2") >>= put
     void $ waitForCondition
       (Regex ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example[[:space:]]+"))
       defaultRetries defaultBackoff
 
     step "cancel edits to the related search"
-    sendKeys ":" (Substring "Threads-Search Editor")
+    sendKeys ":" (Substring "Search mail")
     sendKeys "discarded" (Substring "frase@host.examplediscarded")
     sendKeys "Escape" (Regex $
       "Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <>
       "frase@host.example[[:space:]]+")
 
     step "search related again without appending to the previous query"
-    sendKeys "+" (Substring "Item 1 of 2") >>= put
+    sendKeys "+" (Substring "1 of 2") >>= put
     void $ waitForCondition
       (Regex ("Query:[[:space:]]" <> buildAnsiRegex ["34"] [] [] <> "frase@host.example[[:space:]]+"))
       defaultRetries defaultBackoff
