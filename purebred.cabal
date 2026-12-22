@@ -101,6 +101,7 @@ library
                      , Purebred.Types.UI
                      , Purebred.Types.AddressBook
                      , Purebred.UI.Actions
+                     , Purebred.UI.About
                      , Purebred.UI.App
                      , Purebred.UI.Attr
                      , Purebred.UI.ComposeEditor.Keybindings
@@ -126,6 +127,7 @@ library
                      , Purebred.Version
                      , Brick.Haskeline
   other-modules:       Paths_purebred
+                     , Purebred.ReleaseContributors
                      , Purebred.Types.IFC
                      , Purebred.Types.Items
                      , Purebred.Types.String
@@ -173,6 +175,14 @@ executable purebred
   ghc-options:         -threaded
   build-depends:       purebred
 
+executable purebred-release-authors
+  import: common
+  hs-source-dirs:      app
+  main-is:             ReleaseAuthors.hs
+  build-depends:       purebred
+                     , containers
+                     , text
+
 test-suite unit
   import: common
   type:                exitcode-stdio-1.0
@@ -185,12 +195,16 @@ test-suite unit
                      , TestTagParser
                      , TestAddressBook
                      , TestHaskeline
+                     , TestReleaseAuthors
                      , LazyVector
+  build-tool-depends:  purebred:purebred-release-authors
   build-depends:       purebred
                      , async
                      , directory
                      , mtl
                      , temporary
+                     , process
+                     , filepath
                      , purebred-email
                      , tasty
                      , tasty-hunit
@@ -241,7 +255,8 @@ test-suite uat
                      , UAT.Tags
                      , UAT.UndoRedo
                      , UAT.Common
-  build-depends:       purebred-email
+  build-depends:       purebred
+                     , purebred-email
                      , tasty
                      , tasty-hunit
                      , tasty-tmux >= 0.1.0.2

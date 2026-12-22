@@ -28,6 +28,8 @@ module UAT.Navigation
   , testUserCanSwitchBackToIndex
   , testStatusbarContext
   , testReadingProgress
+  , testAboutDialog
+  , testAboutDialogSmallTerminal
   ) where
 
 import UAT.Common
@@ -37,7 +39,99 @@ import Control.Monad (replicateM_)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Text.Encoding as T
 import System.Process.Typed (proc, runProcess_)
+import Data.String (fromString)
+import Data.Text.Encoding (encodeUtf8)
+import Data.Version (showVersion)
+import Purebred.Version (version)
+import Purebred.UI.About (authors, aboutContributors)
 import Test.Tasty.Tmux
+
+testAboutDialog :: PurebredTestCase
+testAboutDialog = purebredTmuxSession "About dialog preserves the current view" $
+  \step -> do
+    startApplication
+    step "open About from the thread list"
+    sendKeys "F1" (Substring "About Purebred") >>= put
+    let title = "Purebred " <> showVersion version
+        titlePadding = 1 + (60 - length title) `div` 2
+    assertConditionS (Substring (fromString title))
+    assertConditionS (Regex
+      (fromString (replicate titlePadding ' ') <> buildAnsiRegex ["1"] [] []
+        <> fromString title))
+    assertConditionS (Substring
+      "       A terminal mail user agent built around notmuch.       ")
+    mapM_ (assertConditionS . Substring . encodeUtf8) authors
+    assertConditionS (Substring "Contributors to this release:")
+    mapM_ (assertConditionS . Substring . encodeUtf8) aboutContributors
+    assertConditionS (Not (Substring "Up/Down:"))
+    assertConditionS (Not (Substring "Enter, Esc or q: close."))
+
+    step "other keys must not reach the thread list"
+    sendKeys "m" (Substring "About Purebred")
+    sendKeys "Escape" (Not (Substring "About Purebred")) >>= put
+    assertConditionS (Substring "Testmail with whitespace")
+    assertConditionS (Not (Substring "Subject:"))
+
+    step "open About from mail view"
+    sendKeys "Enter" (Substring "This is a test mail for purebred")
+    step "show the modal over mail"
+    sendKeys "F1" (Substring "About Purebred")
+    step "q restores mail"
+    sendKeys "q" (Not (Substring "About Purebred")) >>= put
+    assertConditionS (Substring "This is a test mail for purebred")
+
+    step "Enter closes without reaching the underlying view"
+    sendKeys "F1" (Substring "About Purebred")
+    sendKeys "Enter" (Not (Substring "About Purebred")) >>= put
+    assertConditionS (Substring "This is a test mail for purebred")
+
+    step "open About from help"
+    sendKeys "?" (Substring "Mail Viewer")
+    sendKeys "F1" (Substring (fromString title))
+    sendKeys "Escape" (Not (Substring (fromString title))) >>= put
+    assertConditionS (Substring "Mail Viewer")
+
+testAboutDialogSmallTerminal :: PurebredTestCase
+testAboutDialogSmallTerminal =
+  purebredTmuxSession "About credits remain accessible on small terminals" $ \step -> do
+    startApplication
+    session <- view envSessionName
+    let contributors = if null aboutContributors
+          then ["No additional contributors in this release range."]
+          else aboutContributors
+        bodyRows = 6 + length authors + length contributors
+        -- Leave at least one body row outside the viewport.
+        terminalHeight = min 16 (bodyRows + 4)
+        pages = (bodyRows + terminalHeight - 6) `div` (terminalHeight - 5)
+        title = Substring (fromString ("Purebred " <> showVersion version))
+        lastName = Substring (encodeUtf8 (last contributors))
+    liftIO $ runProcess_ $ proc "tmux"
+      ["resize-window", "-t", session, "-x", "80", "-y", show terminalHeight]
+
+    step "the dialog fits without clipping the Close button"
+    sendKeys "F1" (Substring "About Purebred") >>= put
+    assertConditionS (Substring "Close")
+    assertConditionS title
+
+    assertConditionS (Not lastName)
+    step "End reaches the final contributor without hiding Close"
+    sendKeys "End" lastName >>= put
+    assertConditionS (Substring "Close")
+    step "arrow keys scroll in both directions"
+    sendKeys "Up" (Not lastName)
+    sendKeys "Down" lastName
+    step "Home and page keys navigate the full body"
+    sendKeys "Home" title
+    replicateM_ (pages - 1) (sendKeys "NPage" (Substring "Close"))
+    sendKeys "NPage" lastName
+    replicateM_ (pages - 1) (sendKeys "PPage" (Substring "Close"))
+    sendKeys "PPage" title
+    sendKeys "End" lastName
+    step "reopening the dialog resets its scroll position"
+    sendKeys "Escape" (Not (Substring "About Purebred"))
+    sendKeys "F1" title
+    sendKeys "Enter" (Not (Substring "About Purebred"))
+    pure ()
 
 
 testReadingProgress :: PurebredTestCase

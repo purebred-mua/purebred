@@ -63,6 +63,7 @@ import Purebred.UI.FileBrowser.Main
        (renderFileBrowser, renderFileBrowserSearchPathEditor)
 import Purebred.UI.Mail.Main (renderAttachmentsList, renderMailView)
 import Purebred.UI.Help.Main (renderHelp)
+import Purebred.UI.About (renderAbout, handleAboutEvent)
 import Purebred.UI.Status.Main (statusbar)
 import Purebred.UI.Views
        (indexView, mailView, composeView, helpView,
@@ -108,7 +109,9 @@ drawUI s =
          , txt "Enter or Esc: close viewer and return to Purebred."
          , txt "For terminal viewers, use Pipe to instead."
          ])) : layers
-     else layers
+     else if view asAboutVisible s
+          then renderAbout : layers
+          else layers
 
 renderLayer :: AppState -> [Name] -> Widget Name
 renderLayer s names
@@ -207,7 +210,10 @@ appEvent
 appEvent (VtyEvent ev) = do
   s <- get
   case view (asAsync . aAttachmentProcess) s of
-    Nothing -> handleViewEvent (focusedViewName s) (focusedViewWidget s) ev
+    Nothing ->
+      if view asAboutVisible s
+      then handleAboutEvent ev
+      else handleViewEvent (focusedViewName s) (focusedViewWidget s) ev
     Just worker -> when (ev `elem`
       [Vty.EvKey Vty.KEnter [], Vty.EvKey Vty.KEsc []]) $ do
         liftIO $ Async.cancel worker
@@ -314,7 +320,7 @@ initialState conf chan server sink widgets = do
     mailboxes = view (confComposeView . cvIdentities) conf
     epoch = UTCTime (fromGregorian 2018 07 18) 1
     async = Async Nothing Nothing firstGeneration
-    s = AppState conf chan server sink mi mv (initialCompose mailboxes) Nothing viewsettings fb undostack epoch async
+    s = AppState conf chan server sink mi mv (initialCompose mailboxes) Nothing viewsettings fb undostack epoch async False
   execStateT (runSearch searchterms) s
 
 -- | Application event loop.
@@ -325,7 +331,7 @@ theApp s =
     App
     { appDraw = drawUI
     , appChooseCursor = \st locations ->
-        if isJust (view (asAsync . aAttachmentProcess) st)
+        if view asAboutVisible st || isJust (view (asAsync . aAttachmentProcess) st)
         then Nothing
         else showFirstCursor st locations
     , appHandleEvent = appEvent

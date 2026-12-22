@@ -85,6 +85,8 @@ import UAT.Navigation
   , testUserCanSwitchBackToIndex
   , testStatusbarContext
   , testReadingProgress
+  , testAboutDialog
+  , testAboutDialogSmallTerminal
   )
 import UAT.Search
   ( testCancelPendingSearch
@@ -135,6 +137,8 @@ main = do
       [ testUserViewsMailSuccessfully
       , testStatusbarContext
       , testReadingProgress
+      , testAboutDialog
+      , testAboutDialogSmallTerminal
       , testMailBoundaryNavigationPreservesScroll
       , testUserCanManipulateNMQuery
       , testUserCanSwitchBackToIndex

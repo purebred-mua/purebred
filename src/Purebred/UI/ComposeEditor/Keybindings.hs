@@ -106,6 +106,7 @@ confirmAbort = switchView @'ComposeView @'ConfirmDialog
 listOfAttachmentsKeybindings :: [Keybinding 'ComposeView 'ComposeListOfAttachments]
 listOfAttachmentsKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) confirmAbort
+    , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'q') []) confirmAbort
     , Keybinding (V.EvKey V.KDown []) listDown
     , Keybinding (V.EvKey V.KUp []) listUp

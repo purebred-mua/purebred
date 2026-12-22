@@ -58,6 +58,7 @@ module Purebred.UI.Attr
   , currentTextMatchHighlightAttr
   , mailbodyAttr
   , mailbodySourceAttr
+  , aboutTitleAttr
   ) where
 
 import qualified Brick.AttrMap as A
@@ -192,3 +193,6 @@ mailbodyAttr = A.attrName "mailbody"
 
 mailbodySourceAttr :: A.AttrName
 mailbodySourceAttr = mailbodyAttr <> A.attrName "source"
+
+aboutTitleAttr :: A.AttrName
+aboutTitleAttr = A.attrName "about" <> A.attrName "title"

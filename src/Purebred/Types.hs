@@ -40,6 +40,7 @@ module Purebred.Types
   , asLocalTime
   , Async(..)
   , asAsync
+  , asAboutVisible
 
     -- ** Threads and Mails Lists
   , ThreadsView(..)
@@ -850,6 +851,7 @@ data AppState = AppState
     , _asUndoStack :: UndoStack
     , _asLocalTime :: UTCTime
     , _asAsync :: Async
+    , _asAboutVisible :: Bool
     }
 
 asConfig :: Lens' AppState Configuration
@@ -890,6 +892,9 @@ asLocalTime = lens _asLocalTime (\as x -> as { _asLocalTime = x })
 
 asAsync :: Lens' AppState Async
 asAsync = lens _asAsync (\as x -> as { _asAsync = x })
+
+asAboutVisible :: Lens' AppState Bool
+asAboutVisible = lens _asAboutVisible (\s x -> s { _asAboutVisible = x })
 
 data Action (v :: ViewName) (ctx :: Name) a = Action
     { _aDescription :: [T.Text]

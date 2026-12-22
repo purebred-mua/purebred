@@ -125,6 +125,7 @@ solarizedDark =
         , (headerKeyAttr, fg V.cyan)
         , (headerValueAttr, fg V.brightCyan)
         , (helpTitleAttr, fg V.cyan `V.withStyle` V.bold)
+        , (aboutTitleAttr, V.defAttr `V.withStyle` V.bold)
         , (D.dialogAttr, V.yellow `on` V.white)
         , (D.buttonAttr, V.black `on` V.white)
         , (D.buttonSelectedAttr, bg V.green)
