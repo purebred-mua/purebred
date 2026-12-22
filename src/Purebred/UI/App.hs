@@ -40,6 +40,7 @@ import qualified Data.Text
 import Brick
   ( App(..), BrickEvent(..), EventM, Widget
   , emptyWidget, showFirstCursor, vBox, vLimit, txt, padAll
+  , getContext, availHeight, imageL
   )
 import Brick.BChan (BChan)
 import Brick.Focus (focusRing)
@@ -50,6 +51,7 @@ import qualified Brick.Widgets.FileBrowser as FB
 import Brick.Widgets.Dialog (dialog, renderDialog)
 import qualified Brick.Main as M
 import qualified Graphics.Vty.Input.Events as Vty
+import Graphics.Vty.Image (imageHeight)
 
 import Purebred.Storage.Server
 import Purebred.Types
@@ -94,7 +96,7 @@ import qualified Brick.Haskeline as HB
 --
 drawUI :: AppState -> [Widget Name]
 drawUI s =
-  let layers = vBox . fmap (renderWidget s (focusedViewName s)) <$> visibleViewWidgets s
+  let layers = renderLayer s <$> visibleViewWidgets s
       viewerDialog = dialog
         (Just (txt "Attachment viewer"))
         (Just (ButtonCloseAttachment, [("Close viewer", ButtonCloseAttachment, ())]))
@@ -107,6 +109,27 @@ drawUI s =
          , txt "For terminal viewers, use Pipe to instead."
          ])) : layers
      else layers
+
+renderLayer :: AppState -> [Name] -> Widget Name
+renderLayer s names
+  | focusedViewName s == ViewMail
+  , focusedViewWidget s `elem` [ScrollingMailView, ScrollingMailViewFindWordEditor]
+  , ScrollingMailView `elem` names = T.Widget (T.hSize layer) (T.vSize layer) $ do
+      fixed <- traverse renderFixed names
+      context <- getContext
+      let fixedHeight = sum [imageHeight (view imageL r) | Just r <- fixed]
+      body <- T.render $ vLimit (max 0 (availHeight context - fixedHeight)) (widget ScrollingMailView)
+      -- Brick draws fixed widgets first. Redraw the status bar after the
+      -- viewport so progress reflects this frame's scrolling and dimensions.
+      let reuse StatusBar _ = widget StatusBar
+          reuse n result = (widget n) { T.render = pure (maybe body id result) }
+      T.render $ vBox $ zipWith reuse names fixed
+  | otherwise = layer
+  where
+    widget = renderWidget s (focusedViewName s)
+    layer = vBox (widget <$> names)
+    renderFixed ScrollingMailView = pure Nothing
+    renderFixed n = Just <$> T.render (widget n)
 
 renderWidget :: AppState -> ViewName -> Name -> Widget Name
 renderWidget s _ ListOfThreads = renderListOfThreads s
@@ -259,6 +282,8 @@ initialState conf chan server sink widgets = do
         ThreadsView
             (ListWithLength (L.list ListOfMails mempty 1) (Just (Exact 0)))
             (ListWithLength (L.list ListOfThreads mempty 1) (Just (Exact 0)))
+            0
+            0
             firstGeneration
             Nothing
             (view hwSearch widgets)

@@ -316,37 +316,55 @@ instance HasList 'MailListOfAttachments where
   list = asMailView . mvAttachments
 
 -- | contexts which have selectable items in a list
-class (HasList (n :: Name), Traversable (T n)) =>
+class
+  ( HasList (n :: Name)
+  , Traversable (T n)
+  , L.Splittable (T n)
+  , Semigroup (T n (E n))
+  ) =>
       HasToggleableList n
   where
 
   type Inner n
   toggleState :: Lens' (E n) Bool
   inner :: Lens' (E n) (Inner n)
+  markedCount :: Lens' AppState Int
 
   toggle :: T.EventM Name AppState ()
+  toggle = do
+    selected <- preuse (list @n . L.listSelectedElementL . toggleState @n)
+    case selected of
+      Nothing -> pure ()
+      Just marked -> do
+        modifying (list @n . L.listSelectedElementL . toggleState @n) not
+        modifying (markedCount @n) (+ if marked then -1 else 1)
 
 untoggleAll :: forall n m. (HasToggleableList n, MonadState AppState m) => m ()
-untoggleAll = assign (list @n . traversed . toggleState @n) False
+untoggleAll = do
+  assign (list @n . traversed . toggleState @n) False
+  assign (markedCount @n) 0
 
 -- | Traversal of selected items.
 toggledItemsL :: forall n. (HasToggleableList n) => Traversal' AppState (Inner n)
 toggledItemsL = list @n . traversed . filtered (view (toggleState @n)) . inner @n
 
-type family Snd a
-type instance Snd (a, b) = b
-
-instance
-  ( HasList n
-  , Traversable (T n)
-  , E n ~ (Bool, a)
-  , L.Splittable (T n)
-  , Semigroup (T n (Bool, a))
-  ) => HasToggleableList n where
-  type Inner n = Snd (E n)
+instance HasToggleableList 'ListOfThreads where
+  type Inner 'ListOfThreads = NotmuchThread
   toggleState = _1
   inner = _2
-  toggle = modifying (list @n . L.listSelectedElementL . toggleState @n) not
+  markedCount = asThreadsView . miMarkedThreads
+
+instance HasToggleableList 'ListOfMails where
+  type Inner 'ListOfMails = NotmuchMail
+  toggleState = _1
+  inner = _2
+  markedCount = asThreadsView . miMarkedMails
+
+instance HasToggleableList 'ScrollingMailView where
+  type Inner 'ScrollingMailView = NotmuchMail
+  toggleState = _1
+  inner = _2
+  markedCount = asThreadsView . miMarkedMails
 
 -- | A function which is run at the end of a chained sequence of actions.
 --
@@ -1121,7 +1139,8 @@ displayThreadMails =
             >>= either showError (\vec -> do
               let vec' = fmap (False,) vec
               modifying (asThreadsView . miMails . listList) (L.listReplace vec' Nothing)
-              assign (asThreadsView . miMails . listLength) (Just (Exact (length vec'))) )
+              assign (asThreadsView . miMails . listLength) (Just (Exact (length vec')))
+              assign (asThreadsView . miMarkedMails) 0 )
     }
 
 setUnread :: Action 'ViewMail 'ScrollingMailView ()
@@ -1547,6 +1566,7 @@ runSearch searchterms = do
       assign (asThreadsView . miListOfThreadsGeneration) nextGen
       modifying (asThreadsView . miListOfThreads) (L.listReplace (fmap (False,) threads) (Just 0))
       assign (asThreadsView . miThreads . listLength) Nothing
+      assign (asThreadsView . miMarkedThreads) 0
 
 -- | Coalesce list-length reports behind one sender.
 --
@@ -1587,7 +1607,7 @@ listLengthNotifier chan generation = do
 --
 toggledOrSelectedItemHelper
   :: forall n m b.
-     (HasToggleableList n, L.Splittable (T n), Semigroup (T n (E n)), MonadState AppState m)
+     (HasToggleableList n, MonadState AppState m)
   => ([Inner n] -> m b)
   -> (Inner n -> Inner n)
   -> m ()

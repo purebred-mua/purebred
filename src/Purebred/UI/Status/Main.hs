@@ -23,31 +23,25 @@ module Purebred.UI.Status.Main
   ) where
 
 import Brick.BChan (BChan, writeBChan)
-import Brick.Types (Widget)
+import Brick.Types
+  (Widget(..), Size(..), Viewport, vpTop, vpSize, vpContentSize, getContext, availWidth)
 import Brick.Widgets.Core
-  (Padding(..), hBox, txt, str, withAttr, (<+>), strWrap,
-  emptyWidget, padRight, padLeft, padLeftRight)
+  (Padding(..), hBox, txt, strWrap, withAttr, padRight, vLimit, unsafeLookupViewport, textWidth)
 import Brick.Widgets.Center (hCenter)
 import qualified Brick.Widgets.List  as L
-import qualified Brick.Widgets.Edit  as E
-import qualified Brick.Widgets.FileBrowser as FB
-import qualified Brick.Haskeline as HB
 import Control.Monad.Except (runExceptT)
 import Control.Monad (void)
 import Control.Lens
 import Control.Concurrent (forkIO, threadDelay)
 import Data.Text (Text)
-import Data.Text.Zipper (cursorPosition)
+import qualified Data.Text as T
 
 import Purebred.Storage.Client (Server, countMessages)
 import Purebred.Types
 import Purebred.Types.Presentation (MatchInfo(MatchCount))
 import Purebred.UI.Attr
   ( statusbarAttr, statusbarErrorAttr, statusbarInfoAttr, statusbarWarningAttr )
-import Purebred.UI.Draw.Main (fillLine)
-import Purebred.UI.Utils (titleize)
 import Purebred.UI.Views (focusedViewWidget, focusedViewName)
-import Purebred.UI.Widgets (editEditorL)
 
 checkForNewMail :: BChan PurebredEvent -> Server -> Text -> Delay -> IO ()
 checkForNewMail chan server query delay = do
@@ -74,83 +68,137 @@ statusbar :: AppState -> Widget Name
 statusbar s =
     case view asUserMessage s of
         Just m -> renderUserMessage m
-        Nothing ->
-            case focusedViewWidget s of
-                SearchThreadsEditor -> renderStatusbar (view (asThreadsView . miSearchThreadsEditor) s) s
-                ManageMailTagsEditor -> renderStatusbar (view (asThreadsView . miMailTagsEditor) s) s
-                ManageThreadTagsEditor -> renderStatusbar (view (asThreadsView . miThreadTagsEditor) s) s
-                MailAttachmentOpenWithEditor -> renderStatusbar (view (asMailView . mvOpenCommand) s) s
-                MailAttachmentPipeToEditor -> renderStatusbar (view (asMailView . mvPipeCommand) s) s
-                ScrollingMailViewFindWordEditor -> renderStatusbar (view (asMailView . mvFindWordEditor) s) s
-                SaveToDiskPathEditor -> renderStatusbar (view (asMailView . mvSaveToDiskPath) s) s
-                ListOfThreads -> renderStatusbar (view (asThreadsView . miThreads) s) s
-                ListOfMails -> renderStatusbar (view (asThreadsView . miMails) s) s
-                ScrollingMailView -> renderStatusbar (view (asThreadsView . miMails) s) s
-                ComposeListOfAttachments -> renderStatusbar (views (asCompose . cAttachments) lwl s) s
-                MailListOfAttachments -> renderStatusbar (views (asMailView . mvAttachments) lwl s) s
-                ListOfFiles -> renderStatusbar (view (asFileBrowser . fbEntries) s) s
-                ComposeTo -> renderStatusbar (view (asCompose . cTo . editEditorL) s) s
-                ComposeFrom -> renderStatusbar (view (asCompose . cFrom . editEditorL) s) s
-                ComposeSubject -> renderStatusbar (view (asCompose . cSubject . editEditorL) s) s
-                _ -> withAttr statusbarAttr $ str "Purebred: " <+> fillLine
+        Nothing -> renderStatusbar s
 
-class WithContext a where
-  renderContext :: AppState -> a -> Widget Name
-
-instance WithContext (ListWithLength t e) where
-  renderContext _ = currentItemW
-
-instance WithContext (E.Editor Text Name) where
-  renderContext _ = str . show . cursorPosition . view E.editContentsL
-
-instance WithContext (HB.Widget Name PurebredEvent) where
-  renderContext _ = str . show . HB.cursorPosition
-
-instance WithContext (FB.FileBrowser Name) where
-  renderContext _ _ = emptyWidget
-
-renderStatusbar :: WithContext w => w -> AppState -> Widget Name
-renderStatusbar w s = withAttr statusbarAttr $ hBox
-  [ str "Purebred: "
-  , renderContext s w
-  , padLeftRight 1 (str "[")
-  , renderNewMailIndicator s
-  , renderMatches s
-  , padLeft (Pad 1) (str "]")
-  , padLeft (Pad 2) (str $ "↶ " <> undos <> " " <> redos <> " ↷")
-  , fillLine
-  , txt (
-      titleize (focusedViewName s) <> "-"
-      <> titleize (focusedViewWidget s) <> " "
-      )
+renderStatusbar :: AppState -> Widget Name
+renderStatusbar s = withAttr statusbarAttr $ vLimit 1 $ hBox
+  [ padRight Max (renderFocusedContext s)
+  , txt $ T.concat ["  " <> t | t <- indicators, not (T.null t)]
   ]
   where
-    undos = show $ length $ view (asUndoStack . usUndo) s
-    redos = show $ length $ view (asUndoStack . usRedo) s
+    indicators = [newMailIndicator s, matchesIndicator s, undoRedoIndicator s]
 
-renderMatches :: AppState -> Widget n
-renderMatches s =
+renderFocusedContext :: AppState -> Widget Name
+renderFocusedContext s = Widget Greedy Fixed $ do
+  context <- getContext
+  progress <-
+    if focusedViewName s == ViewMail
+      && focusedViewWidget s `elem` [ScrollingMailView, ScrollingMailViewFindWordEditor]
+    then fmap readingProgress <$> unsafeLookupViewport ScrollingMailView
+    else pure Nothing
+  let description = focusedContext s
+  render $ case progress of
+    Nothing -> txt description
+    Just (label, percentage)
+      | let barWidth = min 20 (availWidth context - textWidth description - textWidth label - 5)
+      , barWidth >= 8 ->
+          let filled = barWidth * percentage `div` 100
+              bar = "[" <> T.replicate filled "#" <> T.replicate (barWidth - filled) "-" <> "]"
+          in hBox [txt description, hCenter (txt (bar <> " " <> label))]
+      | otherwise -> txt (description <> " | " <> label)
+
+focusedContext :: AppState -> Text
+focusedContext s = T.intercalate " | " $ case focusedViewWidget s of
+    ListOfThreads -> threadContext
+    SearchThreadsEditor -> "Search mail" : threadContext
+    ManageThreadTagsEditor -> [tagScope "thread" "threads" markedThreads threads]
+    ListOfMails -> messageContext
+    ScrollingMailView -> messageContext
+    ManageMailTagsEditor -> [tagScope "message" "messages" markedMails mails]
+    ScrollingMailViewFindWordEditor -> "Find in message" : messageContext
+    MailListOfAttachments -> [attachmentPosition]
+    MailAttachmentOpenWithEditor -> ["Open attachment", attachmentPosition]
+    MailAttachmentPipeToEditor -> ["Pipe attachment", attachmentPosition]
+    SaveToDiskPathEditor -> ["Save attachment", attachmentPosition]
+    ListOfFiles -> ["Attach files"]
+    ManageFileBrowserSearchPath -> ["Change directory"]
+    ComposeFrom -> ["Compose: From"]
+    ComposeTo -> [if focusedViewName s == ViewMail then "Forward: To" else "Compose: To"]
+    ComposeCc -> ["Compose: Cc"]
+    ComposeBcc -> ["Compose: Bcc"]
+    ComposeSubject -> ["Compose: Subject"]
+    ComposeListOfAttachments ->
+      ["Compose", currentItem "Part" "parts" (views (asCompose . cAttachments) lwl s)]
+    ComposeHeaders -> ["Compose"]
+    ConfirmDialog -> ["Save draft?"]
+    ScrollingHelpView -> ["Help"]
+    _ -> [viewLabel (focusedViewName s)]
+  where
+    threads = view (asThreadsView . miThreads) s
+    mails = view (asThreadsView . miMails) s
+    markedThreads = view (asThreadsView . miMarkedThreads) s
+    markedMails = view (asThreadsView . miMarkedMails) s
+    threadContext = currentItem "Thread" "threads" threads : markedIndicator markedThreads
+    messageContext = currentItem "Message" "messages" mails : markedIndicator markedMails
+    attachmentPosition = currentItem "Attachment" "attachments" (views (asMailView . mvAttachments) lwl s)
+
+readingProgress :: Viewport -> (Text, Int)
+readingProgress vp
+  | top <= 0 || scrollable <= 0 = ("Top", 0)
+  | top >= scrollable = ("Bottom", 100)
+  | otherwise = (T.pack (show percentage) <> "%", percentage)
+  where
+    percentage = max 1 (min 99 (100 * top `div` scrollable))
+    top = view vpTop vp
+    scrollable = views vpContentSize snd vp - views vpSize snd vp
+
+markedIndicator :: Int -> [Text]
+markedIndicator n = [T.pack (show n) <> " marked" | n > 0]
+
+tagScope :: Text -> Text -> Int -> ListWithLength t e -> Text
+tagScope label plural n (ListWithLength l _)
+  | n > 0 = "Tag " <> T.pack (show n) <> " marked " <> if n == 1 then label else plural
+  | Just _ <- view L.listSelectedL l = "Tag current " <> label
+  | otherwise = "No " <> plural <> " to tag"
+
+viewLabel :: ViewName -> Text
+viewLabel Threads = "Threads"
+viewLabel Mails = "Messages"
+viewLabel ViewMail = "Read message"
+viewLabel ComposeView = "Compose"
+viewLabel Help = "Help"
+viewLabel FileBrowser = "Attach files"
+
+matchesIndicator :: AppState -> Text
+matchesIndicator s =
   let
     matchInfo = view (asMailView . mvMatchInfo) s
     i = view (asMailView . mvSearchIndex) s
   in
     case matchInfo of
-      MatchCount n | n > 0 ->
-        str (show (i + 1) <> " of " <> show n <> " matches")
+      MatchCount n
+        | focusedViewName s == ViewMail
+        , focusedViewWidget s `elem` [ListOfMails, ScrollingMailView, ScrollingMailViewFindWordEditor]
+        , n > 0 ->
+          T.pack (show (i + 1) <> " of " <> show n <> " matches")
       _ ->
-        emptyWidget
+        ""
 
-renderNewMailIndicator :: AppState -> Widget n
-renderNewMailIndicator s =
-  let newMailCount = view (asThreadsView . miNewMail) s
-      indicator = str $ "New: " <> show newMailCount
-   in padRight (Pad 1) indicator
+newMailIndicator :: AppState -> Text
+newMailIndicator s
+  | browsingMail s
+  , Just _ <- view (asConfig . confNotmuch . nmHasNewMailCheckDelay) s
+  , n > 0 = "New: " <> T.pack (show n)
+  | otherwise = ""
+  where
+    n = view (asThreadsView . miNewMail) s
 
-currentItemW :: ListWithLength t e -> Widget n
-currentItemW (ListWithLength l len) = str $
+undoRedoIndicator :: AppState -> Text
+undoRedoIndicator s =
+  "↶ " <> T.pack (show undos) <> " " <> T.pack (show redos) <> " ↷"
+  where
+    undos = length $ view (asUndoStack . usUndo) s
+    redos = length $ view (asUndoStack . usRedo) s
+
+browsingMail :: AppState -> Bool
+browsingMail s = focusedViewName s `elem` [Threads, Mails, ViewMail]
+  && focusedViewWidget s `notElem` [ComposeFrom, ComposeTo, ComposeCc, ComposeBcc, ComposeSubject]
+
+currentItem :: Text -> Text -> ListWithLength t e -> Text
+currentItem label plural (ListWithLength l len) =
   maybe
-    "No items"
-    (\i -> "Item " <> show (i + 1) <> " of " <> maybe "?" showLength len)
+    ("No " <> plural)
+    (\i -> label <> " " <> T.pack (show (i + 1) <> " of " <> maybe "?" showLength len))
     (view L.listSelectedL l)
 
 showLength :: ListLength -> String

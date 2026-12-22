@@ -74,14 +74,14 @@ testSubstringMatchesAreCleared = purebredTmuxSession "substring match indicator 
 
     step "No match indicator is shown"
     snapshot
-    assertSubstringS "List of Threads"
+    assertSubstringS "Thread "
 
     step "search for Lorem mail"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
-    sendLine "Lorem ipsum" (Substring "Item 1 of 1")
+    sendLine "Lorem ipsum" (Substring "1 of 1")
 
     step "show mail contents"
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet, consectetur")
@@ -92,14 +92,22 @@ testSubstringMatchesAreCleared = purebredTmuxSession "substring match indicator 
     step "enter needle and show results"
     sendKeys "et\r" (Substring "1 of 20 matches")
 
+    step "attachment browsing hides body-search matches"
+    sendKeys "v" (Substring "Attachment 1 of")
+    snapshot
+    assertConditionS (Not (Substring "matches"))
+    sendKeys "q" (Substring "1 of 20 matches")
+
     step "begin substring search"
     sendKeys "/" (Substring "Search for")
+    snapshot
+    assertSubstringS "1 of 20 matches"
 
     step "enter empty search string (reset search)"
-    sendKeys "\r" (Not (Substring "matches ]"))
+    sendKeys "\r" (Not (Substring "matches"))
 
     step "go back to threads"
-    sendKeys "Escape" (Substring "List of Threads")
+    sendKeys "Escape" (Substring "Thread ")
 
 
 
@@ -113,7 +121,7 @@ testSubstringSearchInMailBody = purebredTmuxSession "search for substrings in ma
     sendKeys "C-u" (Regex ("Query: " <> buildAnsiRegex [] ["39"] [] <> "[[:space:]]+"))
 
     step "enter free text search"
-    sendLine "Lorem ipsum" (Substring "Item 1 of 1")
+    sendLine "Lorem ipsum" (Substring "1 of 1")
 
     step "show mail contents"
     sendKeys "Enter" (Substring "Lorem ipsum dolor sit amet, consectetur")
@@ -262,7 +270,7 @@ testShowsAndClearsError = purebredTmuxSession "shows and clears error" $
       >>= assertRegex "(open|with)(Binary)?File:.*\\s*does not exist"
 
     step "error is cleared with next registered keybinding"
-    sendKeys "Up" (Substring "Purebred: Item 1 of 5")
+    sendKeys "Up" (Substring "1 of 5")
 
 
 testCanToggleHeaders :: PurebredTestCase
@@ -280,7 +288,7 @@ testCanToggleHeaders = purebredTmuxSession "user can toggle Headers" $
 
     step "toggle filtered headers"
     out <- sendKeys "h" (Substring "This is a test mail")
-    assertRegex "Purebred.*\n.*[Ff]rom" out
+    assertRegex "Message 1 of 1.*\n.*[Ff]rom" out
 
 
 testUserViewsMailSuccessfully :: PurebredTestCase
@@ -302,8 +310,8 @@ testUserViewsMailSuccessfully = purebredTmuxSession "user can view mail" $
     sendKeys "q" (Substring "WIP Refactor")
 
     step "Move down to threaded mails"
-    sendKeys "Down" (Substring "Purebred: Item 2 of 5")
-    sendKeys "Down" (Substring "Purebred: Item 3 of 5")
+    sendKeys "Down" (Substring "2 of 5")
+    sendKeys "Down" (Substring "3 of 5")
     sendKeys "Enter" (Substring "Re: WIP Refactor")
 
     step "Scroll down"
@@ -326,8 +334,8 @@ testMailBoundaryNavigationPreservesScroll =
     startApplication
 
     step "open the first mail in a multi-message thread"
-    sendKeys "Down" (Substring "Purebred: Item 2 of 5")
-    sendKeys "Down" (Substring "Purebred: Item 3 of 5")
+    sendKeys "Down" (Substring "2 of 5")
+    sendKeys "Down" (Substring "3 of 5")
     sendKeys "Enter" (Substring "Re: WIP Refactor")
     sendKeys "Enter" (Substring "Beginning of large text")
     sendKeys "Space" (Substring "Sed ut perspiciatis")

@@ -69,9 +69,9 @@ testUndoRedo = purebredTmuxSession "undo and redo a tag operation" $
     before <- dumpTags
 
     step "select threads with different tags, including a multi-message thread"
-    sendKeys "*" (Substring "Item 2 of 5")
-    sendKeys "*" (Substring "Item 3 of 5")
-    sendKeys "*" (Substring "Item 4 of 5")
+    sendKeys "*" (Substring "2 of 5")
+    sendKeys "*" (Substring "3 of 5")
+    sendKeys "*" (Substring "4 of 5")
 
     step "bulk tagging records only messages whose tags change"
     sendKeys "`" (Substring "Labels:")
@@ -81,10 +81,10 @@ testUndoRedo = purebredTmuxSession "undo and redo a tag operation" $
     liftIO (restoredBulk @?= before)
 
     step "reset tags on all selected threads"
-    sendKeys "1" (Substring "Item 1 of 5")
-    sendKeys "*" (Substring "Item 2 of 5")
-    sendKeys "*" (Substring "Item 3 of 5")
-    sendKeys "*" (Substring "Item 4 of 5")
+    sendKeys "1" (Substring "1 of 5")
+    sendKeys "*" (Substring "2 of 5")
+    sendKeys "*" (Substring "3 of 5")
+    sendKeys "*" (Substring "4 of 5")
     sendKeys "`" (Substring "Labels:")
     sendLine "=+resetTag" (Regex (undoRedoIndicator 2 0)) >>= put
     assertSubstringS "resetTag"
@@ -106,7 +106,7 @@ testUndoRedo = purebredTmuxSession "undo and redo a tag operation" $
     liftIO (restoredAgain @?= before)
 
     step "tag a message in the mail view"
-    sendKeys "1" (Substring "Item 1 of 5")
+    sendKeys "1" (Substring "1 of 5")
     sendKeys "Enter" (Substring "This is a test mail for purebred")
     beforeMail <- dumpTags
     sendKeys "`" (Substring "Labels:")
