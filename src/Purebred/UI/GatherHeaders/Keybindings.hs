@@ -30,15 +30,15 @@ gatherFromKeybindings :: [Keybinding 'Threads 'ComposeFrom]
 gatherFromKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (abort *> switchView @'Threads @'ListOfThreads)
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl]) (abort *> switchView @'Threads @'ListOfThreads)
-    , Keybinding (V.EvKey V.KEnter []) (switchView @'Threads @'ComposeTo)
+    , Keybinding (V.EvKey V.KEnter []) (ifte done (switchView @'Threads @'ComposeTo) noop)
     ]
 
 gatherToKeybindings :: [Keybinding 'Threads 'ComposeTo]
 gatherToKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (abort *> switchView @'Threads @'ListOfThreads)
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl]) (abort *> switchView @'Threads @'ListOfThreads)
-    , Keybinding (V.EvKey V.KEnter []) (switchView @'Threads @'ComposeSubject)
-    , Keybinding (V.EvKey (V.KChar '\t') []) (done *> fromAddressBookThreads)
+    , Keybinding (V.EvKey V.KEnter []) (ifte done (switchView @'Threads @'ComposeSubject) noop)
+    , Keybinding (V.EvKey (V.KChar '\t') []) (fromAddressBookThreads)
     ]
 
 gatherSubjectKeybindings :: [Keybinding 'Threads 'ComposeSubject]

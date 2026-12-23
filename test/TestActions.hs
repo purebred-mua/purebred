@@ -22,19 +22,26 @@ module TestActions (tests) where
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Brick.BChan (BChan, newBChan, readBChan, writeBChan)
+import qualified Brick.Widgets.Edit as E
+import Control.Lens (at, set, to, view)
 import Control.Monad (forM_)
 import Control.Concurrent (killThread)
 import System.Timeout (timeout)
 import qualified Data.Vector as Vector
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Text
+import Data.MIME (createTextPlainMessage, defaultCharsets, headers)
 
 import Purebred.Types
-import Purebred.UI.Actions (listLengthNotifier)
+import Purebred.UI.Actions (listLengthNotifier, newComposeFromMail)
 import Purebred.UI.Views (swapWidget)
+import Purebred.UI.Widgets (editEditorL)
 
 
 tests :: TestTree
 tests = testGroup "action tests"
   [ testSwapBottom
+  , testDraftAddressLoading
   , testCase "list length notifier coalesces while channel is full" $ do
       chan <- newBChan 1
       let generation = nextGeneration firstGeneration
@@ -61,6 +68,41 @@ tests = testGroup "action tests"
       case noEvent of
         Nothing -> pure ()
         Just _ -> assertFailure "cancelled notifier sent an event"
+  ]
+
+testDraftAddressLoading :: TestTree
+testDraftAddressLoading = testGroup "draft address loading"
+  [ testGroup name
+      [ testCase "preserves unfinished input after a valid mailbox" $ do
+          let raw = "alice@example.test, <unfinished"
+          loadAddress raw @?= [Text.decodeUtf8 raw]
+      , testCase "preserves wholly invalid input" $ do
+          let raw = "<unfinished"
+          loadAddress raw @?= [Text.decodeUtf8 raw]
+      , testCase "normalizes valid addresses without losing display names or mailboxes" $
+          loadAddress "Alice   <alice@example.test>,   Bob <bob@example.test>"
+            @?= ["\"Alice\" <alice@example.test>, \"Bob\" <bob@example.test>"]
+      , testCase "still decodes valid encoded display names" $ do
+          let actual = Text.concat $
+                loadAddress "=?utf-8?Q?R=C3=B3man?= <alice@example.test>"
+          Text.isInfixOf "R\x00f3man" actual @?= True
+          Text.isInfixOf "alice@example.test" actual @?= True
+          Text.isInfixOf "=?utf-8?" actual @?= False
+      , testCase "decodes a second recipient without dropping either mailbox" $
+          loadAddress "alice@example.test, =?utf-8?B?UsOzbWFu?= <roman@example.test>"
+            @?= ["alice@example.test, \"R\x00f3man\" <roman@example.test>"]
+      , testCase "quotes a decoded display-name comma so it is not a recipient separator" $
+          loadAddress "=?utf-8?Q?Doe=2C_R=C3=B3man?= <roman@example.test>"
+            @?= ["\"Doe, R\x00f3man\" <roman@example.test>"]
+      ]
+  | (name, header, field) <-
+      [ ("From", "from", cFrom), ("To", "to", cTo)
+      , ("Cc", "cc", cCc), ("Bcc", "bcc", cBcc)
+      ]
+  , let loadAddress raw =
+          view (field . editEditorL . to E.getEditContents) $
+            newComposeFromMail defaultCharsets $
+              Just $ set (headers . at header) (Just raw) (createTextPlainMessage "")
   ]
 
 waitForExact :: BChan PurebredEvent -> IO ListLength

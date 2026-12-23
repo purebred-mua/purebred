@@ -120,6 +120,7 @@ module Purebred.UI.Actions (
   , runSearch
   , listLengthNotifier
   , initialCompose
+  , newComposeFromMail
   ) where
 
 import qualified Brick
@@ -133,7 +134,11 @@ import Brick.Widgets.Dialog (dialog, dialogSelection, Dialog)
 import Network.Mime (defaultMimeLookup)
 import Data.Kind (Type)
 import Data.Either (fromRight, isRight)
+import Data.Bifunctor (first)
+import Data.CaseInsensitive (CI)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
+import Data.Text.Encoding.Error (lenientDecode)
 import qualified Data.Text.Lazy as LT
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as B
@@ -151,7 +156,7 @@ import Data.Functor.Identity (Identity(..))
 import Control.Lens
        (_Just, to, at, ix, _1, _2, toListOf, traversed,
         filtered, set, over, preview, view, views, (&), firstOf, non, Traversal',
-        Getting, Lens', folded, assign, modifying, preuse, use, uses
+        ASetter', Getting, Lens', folded, assign, modifying, preuse, use, uses
   )
 import Control.Concurrent (ThreadId, forkIO, killThread)
 import Control.Concurrent.STM
@@ -190,6 +195,7 @@ import Purebred.System (tryIO)
 import Purebred.System.Process
 import Purebred.Types
 import Purebred.Types.Error
+import Purebred.Parser.Address (parseMailboxList, parseAddressList)
 import Purebred.Types.Items
 import Purebred.Types.Mailcap
   ( CopiousOutput(..), MakeProcess(..), MailcapHandler(..)
@@ -200,7 +206,7 @@ import Purebred.UI.Notifications
   ( makeWarning, showError, showWarning, showInfo, showUserMessage )
 import Purebred.UI.Utils (safeLast)
 import Purebred.UI.Widgets
-  ( statefulEditor, editEditorL, revertEditorState, saveEditorState )
+  ( StatefulEditor, statefulEditor, editEditorL, revertEditorState, saveEditorState )
 import Purebred.Storage.AddressBook (queryAddresses)
 
 import qualified Brick.Haskeline as HB
@@ -381,28 +387,25 @@ instance Completable 'SearchThreadsEditor where
   complete = applySearch
 
 instance Completable 'ManageMailTagsEditor where
+  type CompletableResult 'ManageMailTagsEditor = Bool
   complete = do
-    get >>= liftIO . completeMailTags >>= put
-    hide ViewMail 0 ManageMailTagsEditor
-    modifying (asThreadsView . miMailTagsEditor . E.editContentsL) clearZipper
-
-instance Completable 'ComposeListOfAttachments where
-  type CompletableResult 'ComposeListOfAttachments = Bool
-  complete = sendMail
-
--- | Apply all given tag operations to existing mails
---
-completeMailTags :: AppState -> IO AppState
-completeMailTags s =
+    s <- get
     case getEditorTagOps @'ManageMailTagsEditor s of
-        Left ms -> pure $ set asUserMessage (Just ms) s
-        Right ops -> flip execStateT s $ do
+        Left ms -> showUserMessage ms *> pure False
+        Right ops -> do
             modifying (asThreadsView . miListOfThreads) (L.listModify (over _2 (tagItem ops)))
             toggledOrSelectedItemHelper
               @'ScrollingMailView
               (manageMailTags ops)
               (tagItem ops)
             modify (toggleLastVisibleWidget ManageMailTagsEditor)
+            hide ViewMail 0 ManageMailTagsEditor
+            modifying (asThreadsView . miMailTagsEditor . E.editContentsL) clearZipper
+            pure True
+
+instance Completable 'ComposeListOfAttachments where
+  type CompletableResult 'ComposeListOfAttachments = Bool
+  complete = sendMail
 
 hide, unhide :: (MonadState AppState m) => ViewName -> Int -> Name -> m ()
 hide = setViewState Hidden
@@ -412,23 +415,39 @@ setViewState :: (MonadState AppState m) => ViewState -> ViewName -> Int -> Name 
 setViewState v n i m =
   assign (asViews . vsViews . ix n . vLayers . ix i . ix m . veState) v
 
+completeAddressField
+  :: Lens' Compose (StatefulEditor T.Text Name)
+  -> (T.Text -> Either String a)
+  -> T.EventM Name AppState ()
+  -> T.EventM Name AppState Bool
+completeAddressField editor parser onSuccess = do
+  input <- uses (asCompose . editor . editEditorL . E.editContentsL) currentLine
+  case parser input of
+    Left err -> showError (ParseError err) *> pure False
+    Right _ -> onSuccess *> pure True
+
 instance Completable 'ComposeTo where
-  complete = do
+  type CompletableResult 'ComposeTo = Bool
+  complete = completeAddressField cTo parseAddressList $ do
     hide ComposeView 1 ComposeTo
     hide ViewMail 0 ComposeTo
 
 instance Completable 'ComposeCc where
-  complete = do
+  type CompletableResult 'ComposeCc = Bool
+  complete = completeAddressField cCc parseAddressList $ do
     hide ComposeView 1 ComposeCc
     hide ViewMail 0 ComposeCc
 
 instance Completable 'ComposeBcc where
-  complete = do
+  type CompletableResult 'ComposeBcc = Bool
+  complete = completeAddressField cBcc parseAddressList $ do
     hide ComposeView 1 ComposeBcc
     hide ViewMail 0 ComposeBcc
 
 instance Completable 'ComposeFrom where
-  complete = hide ComposeView 1 ComposeFrom
+  type CompletableResult 'ComposeFrom = Bool
+  complete = completeAddressField cFrom parseMailboxList $
+    hide ComposeView 1 ComposeFrom
 
 instance Completable 'ComposeSubject where
   complete = hide ComposeView 1 ComposeSubject
@@ -445,16 +464,18 @@ instance Completable 'ConfirmDialog where
 -- don't show up in the UI.
 --
 instance Completable 'ManageThreadTagsEditor where
+  type CompletableResult 'ManageThreadTagsEditor = Bool
   complete = do
     s <- get
     case getEditorTagOps @'ManageThreadTagsEditor s of
-      Left msg -> showUserMessage msg
+      Left msg -> showUserMessage msg *> pure False
       Right ops -> do
         toggledOrSelectedItemHelper
           @'ListOfThreads
           (manageThreadTags ops)
           (tagItem ops)
         modify (toggleLastVisibleWidget SearchThreadsEditor)
+        pure True
 
 instance Completable 'ManageFileBrowserSearchPath where
   complete = fileBrowserSetWorkingDirectory
@@ -1707,17 +1728,71 @@ sendMail = do
   server <- use storageServer
   maildir <- use (asConfig . confNotmuch . nmDatabase)
   sentTag <- use (asConfig . confNotmuch . nmSentTag)
-  buildMail $ \bs -> do
-    r <- runExceptT ( do
-        trySendAndCatch bs
-        fp <- createSentFilePath maildir
-        tryIO $ LB.writeFile fp (B.toLazyByteString bs)
-        Purebred.Storage.Client.indexFilePath fp [sentTag] server )
-    isRight r <$ either showError pure r
+  charsets <- use (asConfig . confCharsets)
+  result <- gets (validateComposeFields . extractRawHeaders)
+  case result of
+    Left msg -> showUserMessage msg *> pure False
+    Right hdrs -> do
+      let mailbuilder m = m
+                & set (headerFrom charsets) (Single <$> view vhFrom hdrs)
+                & set (headerTo charsets) (view vhTo hdrs)
+                & set (headerCC charsets) (view vhCc hdrs)
+                & set (headerBCC charsets) (view vhBcc hdrs)
+      buildMail (view vhSubject hdrs) mailbuilder $ \bs -> do
+        r <- runExceptT ( do
+            trySendAndCatch bs
+            fp <- createSentFilePath maildir
+            tryIO $ LB.writeFile fp (B.toLazyByteString bs)
+            Purebred.Storage.Client.indexFilePath fp [sentTag] server )
+        isRight r <$ either showError pure r
 
--- | Build a mail from the current @AppState@ and execute the continuation.
-buildMail :: (MonadState AppState m, MonadIO m) => (B.Builder -> m a) -> m a
-buildMail k = do
+extractRawHeaders :: AppState -> RawHeaders
+extractRawHeaders s =
+  RawHeaders
+    { _rhFrom = view (asCompose . cFrom . editEditorL . E.editContentsL . to currentLine) s,
+      _rhTo = view (asCompose . cTo . editEditorL . E.editContentsL . to currentLine) s,
+      _rhCc = view (asCompose . cCc . editEditorL . E.editContentsL . to currentLine) s,
+      _rhBcc = view (asCompose . cBcc . editEditorL . E.editContentsL . to currentLine) s,
+      _rhSubject = view (asCompose . cSubject . editEditorL . E.editContentsL . to currentLine) s
+    }
+
+validateComposeFields ::
+  RawHeaders ->
+  Either UserMessage ValidatedHeaders
+validateComposeFields raw = do
+  from <- parseField ComposeFrom parseMailboxList (view rhFrom raw)
+  if null from
+    then Left (makeWarning ComposeFrom "From must contain at least one mailbox")
+    else pure ()
+  to' <- parseField ComposeTo parseAddressList (view rhTo raw)
+  cc <- parseField ComposeCc parseAddressList (view rhCc raw)
+  bcc <- parseField ComposeBcc parseAddressList (view rhBcc raw)
+  let subject = view rhSubject raw
+      hasRecipient (Single _) = True
+      hasRecipient (Group _ mailboxes) = not (null mailboxes)
+  if any hasRecipient (to' <> cc <> bcc)
+    then pure $ ValidatedHeaders from to' cc bcc subject
+    else Left $ makeWarning ComposeTo "At least one recipient is required"
+  where
+    parseField
+      :: Name
+      -> (T.Text -> Either String a)
+      -> T.Text
+      -> Either UserMessage a
+    parseField widget parser =
+      first (makeWarning widget . T.pack) . parser
+
+-- | Build a mail with common headers, sanitize it, run pre-send hooks and
+-- serialize it before executing the continuation.
+buildMail
+  :: (MonadState AppState m, MonadIO m)
+  => T.Text
+  -> (MIMEMessage -> MIMEMessage)
+  -> (B.Builder -> m a)
+  -> m a
+buildMail subject mailbuilder k = do
+  charsets <- use (asConfig . confCharsets)
+  now <- liftIO getZonedTime
   attachments' <- uses (asCompose . cAttachments . L.listElementsL) toList
   mail <- case attachments' of
     [x] -> pure x
@@ -1729,34 +1804,14 @@ buildMail k = do
       -- last attachment).  If it does happen, send an empty body.
       pure $ createTextPlainMessage mempty
 
-  case mail of
-    m -> do
-      charsets <- use (asConfig . confCharsets)
-      now <- liftIO getZonedTime
-      to' <- uses (asCompose . cTo . editEditorL)
-        (either (pure []) id . AT.parseOnly AddressText.addressList . T.unlines . E.getEditContents)
-      from <- uses (asCompose . cFrom . editEditorL)
-        (either (pure []) id . AT.parseOnly AddressText.mailboxList . T.unlines . E.getEditContents)
-      cc <- uses (asCompose . cCc . editEditorL)
-        (either (pure []) id . AT.parseOnly AddressText.addressList . T.unlines . E.getEditContents)
-      bcc <- uses (asCompose . cBcc . editEditorL)
-        (either (pure []) id . AT.parseOnly AddressText.addressList . T.unlines . E.getEditContents)
-      subject <- uses (asCompose . cSubject . editEditorL) (T.unlines . E.getEditContents)
-      let
-        m' = m
-          & set (headerSubject charsets) (Just subject)
-          & set (headerFrom charsets) (Single <$> from)
-          & set (headerTo charsets) to'
-          & set (headerCC charsets) cc
-          & set (headerBCC charsets) bcc
-          & set headerDate (Just now)
-          & sanitizeMail charsets
-
-      -- run pre-send hooks
-      hooks <- uses (asConfig . confPlugins) (fmap (getPreSendHook . view preSendHook))
-      m'' <- use asConfig >>= runReaderT (foldr (>=>) pure hooks m')
-
-      k (buildMessage m'')
+  let m = mailbuilder mail
+        & set (headerSubject charsets) (Just subject)
+        & set headerDate (Just now)
+        & sanitizeMail charsets
+  -- run pre-send hooks
+  hooks <- uses (asConfig . confPlugins) (fmap (getPreSendHook . view preSendHook))
+  m' <- use asConfig >>= runReaderT (foldr (>=>) pure hooks m)
+  k (buildMessage m')
 
 -- | Send the mail, but catch and show an error if it happened.
 trySendAndCatch
@@ -1789,17 +1844,35 @@ initialCompose mailboxes =
 -- used for re-editing draft mails.
 newComposeFromMail :: CharsetLookup -> Maybe MIMEMessage -> Compose
 newComposeFromMail charsets m =
-  let subject =
-        preview (_Just . headerSubject charsets . _Just) m
-      addressHeader name optic =
-        case fold $ preview (_Just . optic) m of
-          -- Preserve unparseable headers rather than silently dropping addresses.
-          [] -> fold $ preview (_Just . headers . at name . _Just . to decodeLenient) m
-          addresses -> AddressText.renderAddresses addresses
-      from = addressHeader "from" (headerFrom charsets)
-      to' = addressHeader "to" (headerTo charsets)
-      cc = addressHeader "cc" (headerCC charsets)
-      bcc = addressHeader "bcc" (headerBCC charsets)
+  let subject = preview (_Just . headerSubject charsets . _Just) m
+      decodeAddressNames
+        :: CharsetLookup
+        -> [Address]
+        -> [Address]
+      decodeAddressNames c = map decodeAddress
+        where
+            decodeName = decodeEncodedWords c . T.encodeUtf8
+            decodeMailbox (Mailbox n addrSpec) =
+              Mailbox (decodeName <$> n) addrSpec
+            decodeAddress (Single mbx) = Single (decodeMailbox mbx)
+            decodeAddress (Group n mailboxes) =
+              Group (decodeName n) (map decodeMailbox mailboxes)
+      addressHeader
+        :: CI B.ByteString
+        -> (T.Text -> Either String [Address])
+        -> T.Text
+      addressHeader n parser =
+        let raw = fromMaybe "" $ preview (_Just . headers . at n . _Just . to (T.decodeUtf8With lenientDecode)) m
+         in case parser raw of
+              -- fields are fully parsable, but we'll have to return
+              -- encoded names back to avoid rendering something like
+              -- =?utf-8?Q?Do in front of a mailbox
+              (Right addresses) -> AddressText.renderAddresses $ decodeAddressNames charsets addresses
+              _ -> raw
+      from = addressHeader "from" (fmap (map Single) . parseMailboxList)
+      to' = addressHeader "to" parseAddressList
+      cc = addressHeader "cc" parseAddressList
+      bcc = addressHeader "bcc" parseAddressList
       attachments' =
         view vector $ toMIMEMessage charsets <$> toListOf (_Just . entities) m
       orEmpty = view (non "")
@@ -1939,16 +2012,41 @@ keepOrDiscardDraft = do
   modify clearMailComposition
 
 keepDraft :: (MonadState AppState m, MonadIO m) => m ()
-keepDraft = buildMail $ \bs -> do
-  server <- use storageServer
-  maildir <- use (asConfig . confNotmuch . nmDatabase)
-  draftTag <- use (asConfig . confNotmuch . nmDraftTag)
-  runExceptT ( do
-      fp <- createDraftFilePath maildir
-      tryIO $ LB.writeFile fp (B.toLazyByteString bs)
-      Purebred.Storage.Client.indexFilePath fp [draftTag] server )
-    >>= either showError (
-    const $ showInfo "Draft saved")
+keepDraft = do
+  charsets <- use (asConfig . confCharsets)
+  s <- get
+  let hdrs = extractRawHeaders s
+  let
+    setHeaderWithFallback
+      :: T.Text
+      -> (T.Text -> Either String a)
+      -> ASetter' MIMEMessage a
+      -> ASetter' MIMEMessage (Maybe B.ByteString)
+      -> MIMEMessage
+      -> MIMEMessage
+    setHeaderWithFallback rawText parser headerSetter setter =
+        case parser rawText of
+          Right addrs -> set headerSetter addrs
+          Left _ -> set setter (Just $ T.encodeUtf8 rawText)
+    mailbuilder m = m
+                & setHeaderWithFallback (view rhFrom hdrs)
+                (fmap (map Single) . parseMailboxList) (headerFrom charsets) (headers . at "from")
+                & setHeaderWithFallback (view rhTo hdrs)
+                parseAddressList (headerTo charsets) (headers . at "to")
+                & setHeaderWithFallback (view rhCc hdrs)
+                parseAddressList (headerCC charsets) (headers . at "cc")
+                & setHeaderWithFallback (view rhBcc hdrs)
+                parseAddressList (headerBCC charsets) (headers . at "bcc")
+  buildMail (view rhSubject hdrs) mailbuilder $ \bs -> do
+    server <- use storageServer
+    maildir <- use (asConfig . confNotmuch . nmDatabase)
+    draftTag <- use (asConfig . confNotmuch . nmDraftTag)
+    runExceptT ( do
+        fp <- createDraftFilePath maildir
+        tryIO $ LB.writeFile fp (B.toLazyByteString bs)
+        Purebred.Storage.Client.indexFilePath fp [draftTag] server )
+        >>= either showError (
+        const $ showInfo "Draft saved")
 
 -- | Clear substring-search dialog and reset search result
 --

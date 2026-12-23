@@ -48,7 +48,7 @@ composeFromKeybindings =
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl])
         (abort *> switchView @'ComposeView @'ComposeListOfAttachments)
     , Keybinding (V.EvKey V.KEnter [])
-        (done *> switchView @'ComposeView @'ComposeListOfAttachments)
+        (ifte done (switchView @'ComposeView @'ComposeListOfAttachments) noop)
     ]
 
 composeToKeybindings :: [Keybinding 'ComposeView 'ComposeTo]
@@ -58,9 +58,9 @@ composeToKeybindings =
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl])
         (abort *> switchView @'ComposeView @'ComposeListOfAttachments)
     , Keybinding (V.EvKey V.KEnter [])
-        (done *> switchView @'ComposeView @'ComposeListOfAttachments)
+        (ifte done (switchView @'ComposeView @'ComposeListOfAttachments) noop)
     , Keybinding (V.EvKey (V.KChar '\t') [])
-        (done *> fromAddressBook *> switchView @'ComposeView @'ComposeTo)
+        (fromAddressBook *> switchView @'ComposeView @'ComposeTo)
     ]
 
 composeCcKeybindings :: [Keybinding 'ComposeView 'ComposeCc]
@@ -70,9 +70,9 @@ composeCcKeybindings =
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl])
         (abort *> switchView @'ComposeView @'ComposeListOfAttachments)
     , Keybinding (V.EvKey V.KEnter [])
-        (done *> switchView @'ComposeView @'ComposeListOfAttachments)
+        (ifte done (switchView @'ComposeView @'ComposeListOfAttachments) noop)
     , Keybinding (V.EvKey (V.KChar '\t') [])
-        (done *> fromAddressBookCC *> switchView @'ComposeView @'ComposeCc)
+        (fromAddressBookCC *> switchView @'ComposeView @'ComposeCc)
     ]
 
 composeBccKeybindings :: [Keybinding 'ComposeView 'ComposeBcc]
@@ -82,9 +82,9 @@ composeBccKeybindings =
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl])
         (abort *> switchView @'ComposeView @'ComposeListOfAttachments)
     , Keybinding (V.EvKey V.KEnter [])
-        (done *> switchView @'ComposeView @'ComposeListOfAttachments)
+        (ifte done (switchView @'ComposeView @'ComposeListOfAttachments) noop)
     , Keybinding (V.EvKey (V.KChar '\t') [])
-        (done *> fromAddressBookBCC *> switchView @'ComposeView @'ComposeBcc)
+        (fromAddressBookBCC *> switchView @'ComposeView @'ComposeBcc)
     ]
 
 confirmKeybindings :: [Keybinding 'ComposeView 'ConfirmDialog]

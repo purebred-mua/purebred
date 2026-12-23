@@ -92,6 +92,18 @@ module Purebred.Types
 
     -- ** Mail Composer
   , Compose(..)
+  , RawHeaders(..)
+  , rhFrom
+  , rhTo
+  , rhCc
+  , rhBcc
+  , rhSubject
+  , ValidatedHeaders(..)
+  , vhFrom
+  , vhTo
+  , vhCc
+  , vhBcc
+  , vhSubject
   , cFrom
   , cTo
   , cCc
@@ -402,6 +414,54 @@ data ConfirmDraft
   = Keep
   | Discard
   deriving (Show)
+
+-- | Unparsed editor values, including unfinished addresses, for draft saving.
+data RawHeaders = RawHeaders
+    { _rhFrom :: T.Text
+    , _rhTo :: T.Text
+    , _rhCc :: T.Text
+    , _rhBcc :: T.Text
+    , _rhSubject :: T.Text
+    }
+
+rhFrom :: Lens' RawHeaders T.Text
+rhFrom = lens _rhFrom (\h x -> h { _rhFrom = x })
+
+rhTo :: Lens' RawHeaders T.Text
+rhTo = lens _rhTo (\h x -> h { _rhTo = x })
+
+rhCc :: Lens' RawHeaders T.Text
+rhCc = lens _rhCc (\h x -> h { _rhCc = x })
+
+rhBcc :: Lens' RawHeaders T.Text
+rhBcc = lens _rhBcc (\h x -> h { _rhBcc = x })
+
+rhSubject :: Lens' RawHeaders T.Text
+rhSubject = lens _rhSubject (\h x -> h { _rhSubject = x })
+
+-- | Parsed address fields and subject for mail composition.
+data ValidatedHeaders = ValidatedHeaders
+    { _vhFrom :: [Mailbox]
+    , _vhTo :: [Address]
+    , _vhCc :: [Address]
+    , _vhBcc :: [Address]
+    , _vhSubject :: T.Text
+    }
+
+vhFrom :: Lens' ValidatedHeaders [Mailbox]
+vhFrom = lens _vhFrom (\h x -> h { _vhFrom = x })
+
+vhTo :: Lens' ValidatedHeaders [Address]
+vhTo = lens _vhTo (\h x -> h { _vhTo = x })
+
+vhCc :: Lens' ValidatedHeaders [Address]
+vhCc = lens _vhCc (\h x -> h { _vhCc = x })
+
+vhBcc :: Lens' ValidatedHeaders [Address]
+vhBcc = lens _vhBcc (\h x -> h { _vhBcc = x })
+
+vhSubject :: Lens' ValidatedHeaders T.Text
+vhSubject = lens _vhSubject (\h x -> h { _vhSubject = x })
 
 data Compose = Compose
     { _cFrom :: StatefulEditor T.Text Name
