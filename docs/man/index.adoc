@@ -49,20 +49,175 @@ would type the following in the editor in Purebred:
 ----
 
 == Configuration
+
+Create `~/.config/purebred/purebred.hs` to configure Purebred. Configuration is
+Haskell code: Purebred uses Dyre to compile it and automatically recompiles it
+when it changes. Keep the matching GHC compiler and the libraries imported by
+your configuration available when running Purebred.
+
+=== Enable character set support with purebred-icu
+
+Start with this configuration to enable broader character set support when
+decoding messages and headers:
+
+[source,haskell]
+----
+import Purebred
+import qualified Purebred.Plugin.ICU as ICU
+
+main :: IO ()
+main = purebred
+  [ usePlugin ICU.plugin
+  ]
+----
+
+Installing `purebred-icu` alone does not enable it: add `usePlugin ICU.plugin`
+to the plugin list as shown above. If you already have a configuration, keep
+your existing plugins and add the ICU plugin alongside them.
+
+The default Nix flake package includes `purebred-icu` and the compiler
+environment needed for configuration compilation. With Cabal, install your
+distribution's ICU development package and `pkg-config`, and include the
+`purebred-icu` sources in your Cabal project alongside Purebred. For example,
+with the two checkouts in adjacent directories, add the following to
+`cabal.project.local`, preserving any other settings and package entries:
+
+[source,text]
+----
+packages: . ../purebred-icu
+----
+
+From the Purebred checkout, install the executable and expose both libraries:
+
+[source,shell]
+----
+cabal v2-install exe:purebred
+cabal v2-install --lib purebred purebred-icu
+----
+
+Keep the matching GHC and its package environment available to Dyre. If you
+use `GHCOPTS` to control package visibility, include both `-package purebred`
+and `-package purebred-icu`. See the
+https://github.com/purebred-mua/purebred-icu[purebred-icu project] for the plugin
+sources.
+
 === What functions can I use to customize the configuration
 
-Purebreds configuration is a nested data structure. In order to
+Purebred's configuration is a nested data structure. In order to
 navigate it we export functions based on the <<lens>> package. The best way to
-find what to use is to browse the Haddock documentation.
+find what to use is to browse the Haddock documentation. Use `tweakConfig` to
+change settings, and compose multiple changes with `(.)`.
 
 .Example configuration using lens functions to customize Purebred
 :sourcedir: ../../configs
 [source,haskell]
 ----
-include::{sourcedir}/purebred.hs[lines=61..69]
+{-# LANGUAGE OverloadedStrings #-}
+
+import Purebred
+import qualified Purebred.Plugin.ICU as ICU
+
+main :: IO ()
+main = purebred
+  [ usePlugin ICU.plugin
+  , usePlugin $ tweakConfig $
+      set confEditor "/usr/bin/vim"
+      . set (confNotmuch . nmSearch) "tag:inbox and tag:unread"
+  ]
 ----
 
+`OverloadedStrings` allows string literals for settings such as the notmuch
+query. When combining examples, keep one `main` definition and plugin list,
+and combine settings in your `tweakConfig` plugin.
+
 == Examples
+
+=== Translating Mutt and NeoMutt settings
+
+For example, these settings in `~/.muttrc` or
+`~/.config/neomutt/neomuttrc` choose an editor, sender name and address, and
+sendmail-compatible mailer:
+
+[source,text]
+----
+set editor = "/usr/bin/vim"
+set real_name = "Alex Example"
+set from = "alex@example.org"
+set use_from = yes
+set sendmail = "/usr/bin/msmtp"
+----
+
+The equivalent Purebred configuration, retaining ICU support, is:
+
+[source,haskell]
+----
+{-# LANGUAGE OverloadedStrings #-}
+
+import Data.List.NonEmpty (NonEmpty(..))
+import Purebred
+import qualified Purebred.Plugin.ICU as ICU
+
+main :: IO ()
+main = purebred
+  [ usePlugin ICU.plugin
+  , usePlugin $ tweakConfig $
+      set confEditor "/usr/bin/vim"
+      . set (confComposeView . cvIdentities)
+          [ Mailbox (Just "Alex Example")
+              (AddrSpec "alex" (DomainDotAtom ("example" :| ["org"])))
+          ]
+      . set (confComposeView . cvSendMailCmd) (sendmail "/usr/bin/msmtp")
+  ]
+----
+
+`cvIdentities` supplies the From header when composing mail; it does not
+configure SMTP authentication or select an msmtp account. See the mailer
+example below for msmtp setup.
+
+Unlike Mutt's command settings, `confEditor` and the `sendmail` helper take
+executable paths, not shell command lines. Adjust the paths for your system;
+use a wrapper script if you need extra arguments.
+
+Purebred does not import Mutt or NeoMutt settings automatically. It searches
+a notmuch database rather than connecting directly to IMAP or treating
+`folder`, `spoolfile`, and `mailboxes` as its configuration. Fetch and index
+mail separately; by default Purebred gets its database path from
+`notmuch config get database.path`.
+
+=== Translating alot settings
+
+Both alot and Purebred use notmuch queries. For example, these top-level
+settings in `~/.config/alot/config` choose an editor and start with unread
+inbox threads:
+
+[source,text]
+----
+editor_cmd = /usr/bin/vim
+initial_command = search tag:inbox and tag:unread
+----
+
+The equivalent Purebred configuration is:
+
+[source,haskell]
+----
+{-# LANGUAGE OverloadedStrings #-}
+
+import Purebred
+import qualified Purebred.Plugin.ICU as ICU
+
+main :: IO ()
+main = purebred
+  [ usePlugin ICU.plugin
+  , usePlugin $ tweakConfig $
+      set confEditor "/usr/bin/vim"
+      . set (confNotmuch . nmSearch) "tag:inbox and tag:unread"
+  ]
+----
+
+`nmSearch` takes only the query, without alot's `search` command prefix.
+It sets the initial thread search, not an arbitrary startup command or alot's
+buffer behavior. The `--search` command-line option overrides this query for
+a single run. Purebred does not read alot's configuration file.
 
 === Using msmtp as the mailer
 
