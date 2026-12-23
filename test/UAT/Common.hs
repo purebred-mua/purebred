@@ -223,7 +223,7 @@ startApplication = do
   -- start in a subshell so we can record the pid in order to
   -- gracefully shut the application down
   tmuxSendKeys LiteralKeys ("sh test" </> "UAT" </> "startApplication.sh\r")
-  void $ waitForCondition (Substring "Thread ") defaultRetries defaultBackoff
+  void $ waitForCondition (Regex "Thread 1 of [0-9]+") defaultRetries defaultBackoff
 
 gracefullyExitApplication :: (MonadReader Env m, MonadIO m) => m ()
 gracefullyExitApplication = do
