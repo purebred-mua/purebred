@@ -30,11 +30,17 @@ module UAT.Composition
   , testFromAddressIsProperlyReset
   , testGroupReply
   , testKeepDraftMail
+  , testKeepDraftPreservesInvalidAddresses
+  , testKeepDraftPreservesUnicodeAddresses
+  , testRejectsInvalidCompositionInputOnEnter
+  , testRejectsInvalidGatheredInputOnEnter
   , testReloadsThreadListAfterReply
   , testRepliesToMailSuccessfully
   , testReplyRendersNonASCIIHeadersCorrectly
   , testSendFailureHandling
   , testSendMail
+  , testSendAllowsRecipientOnlyMessages
+  , testSendRejectsInvalidAddresses
   , testSenderAttachmentReply
   , testShowsInvalidCompositionInput
   , testUserCanAbortMailComposition
@@ -54,7 +60,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Lens (view)
 import Data.MIME
   ( defaultCharsets, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
-import System.Directory (listDirectory)
+import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Process.Typed (byteStringInput, proc, readProcess_, setStdin)
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Test.Tasty.Tmux
@@ -231,6 +237,66 @@ testShowsInvalidCompositionInput = purebredTmuxSession "shows errors when compos
     sendKeys "C-g" (Substring "Compose | Part")
   
 
+testRejectsInvalidGatheredInputOnEnter :: PurebredTestCase
+testRejectsInvalidGatheredInputOnEnter =
+  purebredTmuxSession "rejects invalid gathered addresses on Enter" $ \step -> do
+    startApplication
+    sendKeys "m" (Substring "Compose: From")
+
+    step "submit invalid From without waiting for debounced validation"
+    -- Input and Enter go through one tmux call, with no intervening wait.
+    sendKeys "<\r" (Substring "Failed reading") >>= put
+    assertRegexS ("From: " <> buildAnsiRegex [] ["31"] []
+      <> "\"Joe Bloggs\" <joe@foo.test><")
+
+    step "correct From in place and advance to To"
+    sendKeys "BSpace" (Substring "Compose: From")
+    sendKeys "Enter" (Substring "Compose: To")
+
+    step "submit invalid To without waiting for debounced validation"
+    sendKeys "user@to.test,\r" (Substring "Failed reading") >>= put
+    assertRegexS ("To: " <> buildAnsiRegex [] ["31"] [] <> "user@to.test,")
+    assertConditionS (Not (Substring "Subject:"))
+
+    step "correct To in place and advance to Subject"
+    sendKeys "BSpace" (Substring "Compose: To")
+    sendKeys "Enter" (Substring "Subject:")
+
+
+testRejectsInvalidCompositionInputOnEnter :: [PurebredTestCase]
+testRejectsInvalidCompositionInputOnEnter =
+  [ purebredTmuxSession ("rejects invalid " <> field <> " on Enter when editing headers") $
+      \step -> do
+        setEnvVarInSession "VISUAL" "true"
+        setEnvVarInSession "EDITOR" "true"
+        startApplication
+
+        step "compose a mail without an interactive editor"
+        sendKeys "m" (Substring "Compose: From")
+        sendKeys "Enter" (Substring "Compose: To")
+        sendKeys "user@to.test\r" (Substring "Subject:")
+        sendKeys "Draft mail subject\r" (Substring "text/plain")
+        sendKeys key (Substring ("Compose: " <> B.pack field))
+
+        step "submit invalid address without waiting for debounced validation"
+        sendKeys (invalid <> "\r") (Substring "Failed reading") >>= put
+        assertRegexS (B.pack field <> ": " <> buildAnsiRegex [] ["31"] []
+          <> B.pack contents)
+
+        step "correct the address in the still-focused editor"
+        sendKeys "BSpace" (Substring ("Compose: " <> B.pack field))
+        sendKeys "Enter" (Substring "Compose | Part") >>= put
+        assertSubstringS (B.pack field <> ": " <> B.pack corrected)
+        assertConditionS (Not (Substring "Failed reading"))
+  | (field, key, invalid, contents, corrected) <-
+      [ ("From", "f", "<", "\"Joe Bloggs\" <joe@foo.test><", "\"Joe Bloggs\" <joe@foo.test>")
+      , ("To", "t", ",", "user@to.test,", "user@to.test")
+      , ("Cc", "c", "user@cc.test,", "user@cc.test,", "user@cc.test")
+      , ("Bcc", "b", "user@bcc.test,", "user@bcc.test,", "user@bcc.test")
+      ]
+  ]
+
+
 
 testDiscardsMail :: PurebredTestCase
 testDiscardsMail = purebredTmuxSession "discards draft mail" $
@@ -298,6 +364,102 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     contents <- liftIO $ B.readFile fpath
     let decoded = chr . fromEnum <$> B.unpack contents
     assertSubstr "This is a test body" decoded
+
+
+testKeepDraftPreservesInvalidAddresses :: PurebredTestCase
+testKeepDraftPreservesInvalidAddresses =
+  purebredTmuxSession "keeping a draft preserves invalid addresses" $ \step -> do
+    let addressHeaders =
+          [ "From: alice@example.test, <unfinished-from"
+          , "To: alice@example.test, <unfinished-to"
+          , "Cc: alice@example.test, <unfinished-cc"
+          , "Bcc: alice@example.test, <unfinished-bcc"
+          ]
+        subject = "Subject: Unfinished address draft"
+        body = "Preserve this unfinished draft body"
+        original = B.unlines $ addressHeaders <>
+          [ subject
+          , "Message-ID: <unfinished-draft@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    step "load an unfinished draft"
+    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+      proc "notmuch"
+        [ "--config=" <> notmuchcfg, "insert", "--folder", "Drafts"
+        , "--create-folder", "+draft"
+        ]
+    setEnvVarInSession "VISUAL" "true"
+    setEnvVarInSession "EDITOR" "true"
+    startApplication
+    findMail step "id:unfinished-draft@example.test"
+    sendKeys "Enter" (Substring body)
+    sendKeys "e" (Substring "Compose | Part") >>= put
+    mapM_ assertSubstringS addressHeaders
+    assertSubstringS subject
+
+    step "choose Keep despite the invalid addresses"
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    maildir <- view envMaildir
+    assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+
+    step "reopen the saved draft"
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "C-u" Unconditional
+    sendLine "tag:draft" (Substring "1 of 1")
+    sendKeys "Enter" (Substring body)
+    sendKeys "e" (Substring "Compose | Part") >>= put
+
+    step "all address text and the subject survived unchanged"
+    mapM_ assertSubstringS addressHeaders
+    assertSubstringS subject
+
+
+testKeepDraftPreservesUnicodeAddresses :: PurebredTestCase
+testKeepDraftPreservesUnicodeAddresses =
+  purebredTmuxSession "keeping a draft preserves mixed ASCII and Unicode addresses" $ \step -> do
+    let addresses = "alice@example.test, \"Róman\" <roman@example.test>"
+        addressHeaders =
+          [ T.encodeUtf8 $ field <> ": " <> addresses
+          | field <- ["From", "To", "Cc", "Bcc"]
+          ]
+        subject = "Subject: Unicode address draft"
+    setEnvVarInSession "VISUAL" "true"
+    setEnvVarInSession "EDITOR" "true"
+    startApplication
+    sendKeys "m" (Substring "Compose: From")
+    sendKeys "Enter" (Substring "Compose: To")
+    sendKeys "alice@example.test\r" (Substring "Subject:")
+    sendKeys "Unicode address draft\r" (Substring "text/plain")
+
+    step "enter an ASCII mailbox followed by a Unicode-named mailbox in each field"
+    mapM_ (\(field, key) -> do
+      sendKeys key (Substring ("Compose: " <> field))
+      sendKeys "C-u" Unconditional
+      sendKeys (Text.unpack addresses <> "\r") (Substring "Compose | Part"))
+      [ ("From", "f"), ("To", "t"), ("Cc", "c"), ("Bcc", "b") ]
+    snapshot
+    mapM_ assertSubstringS addressHeaders
+    assertSubstringS subject
+
+    step "keep the draft"
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    maildir <- view envMaildir
+    assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+
+    step "reopen the draft and retain both recipients in every field"
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "C-u" Unconditional
+    sendLine "tag:draft" (Substring "1 of 1")
+    sendKeys "Enter" (Substring "Unicode address draft")
+    sendKeys "e" (Substring "Compose | Part") >>= put
+    mapM_ assertSubstringS addressHeaders
+    assertSubstringS subject
 
 
 testEditingMailHeaders :: PurebredTestCase
@@ -549,6 +711,120 @@ testSendMail =
 
           step "Sent directory has a new entry"
           assertFileAmountInMaildir (mdir </> "Sent" </> "cur") 1
+
+
+testSendRejectsInvalidAddresses :: [PurebredTestCase]
+testSendRejectsInvalidAddresses =
+  [ purebredTmuxSession ("sending rejects " <> label) $ \step -> do
+      let subject = "Subject: Send validation draft"
+          body = "Retain this body when sending is rejected"
+          addresses =
+            [ (name, maybe value id (lookup name overrides))
+            | (name, value) <-
+                [ ("From", "from@example.test"), ("To", "to@example.test")
+                , ("Cc", ""), ("Bcc", "")
+                ]
+            ]
+          addressHeaders =
+            [ B.pack name <> ": " <> B.pack value
+            | (name, value) <- addresses
+            ]
+          original = B.unlines $ addressHeaders <>
+            [ subject
+            , "Message-ID: <send-validation@example.test>"
+            , "MIME-Version: 1.0"
+            , "Content-Type: text/plain; charset=us-ascii"
+            , ""
+            , body
+            ]
+      step "open a draft with invalid send headers"
+      notmuchcfg <- view envNotmuchConfig
+      _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+        proc "notmuch"
+          [ "--config=" <> notmuchcfg, "insert", "--folder", "Drafts"
+          , "--create-folder", "+draft"
+          ]
+      setEnvVarInSession "VISUAL" "true"
+      setEnvVarInSession "EDITOR" "true"
+      startApplication
+      findMail step "id:send-validation@example.test"
+      sendKeys "Enter" (Substring body)
+      sendKeys "e" (Substring "Compose | Part") >>= put
+      mapM_ assertSubstringS addressHeaders
+
+      step "sending rejects the headers without clearing the composition"
+      sendKeys "y" (Substring warning) >>= put
+      mapM_ assertSubstringS addressHeaders
+      assertSubstringS subject
+      assertSubstringS "text/plain"
+      confdir <- view envConfigDir
+      sent <- liftIO $ doesFileExist (confdir </> "sentMail")
+      liftIO $ assertEqual "send command was not called" False sent
+      maildir <- view envMaildir
+      sentDirectory <- liftIO $ doesDirectoryExist (maildir </> "Sent")
+      liftIO $ assertEqual "no sent copy was created" False sentDirectory
+
+      step "correct the address and send the retained composition"
+      sendKeys key (Substring ("Compose: " <> B.pack field))
+      sendKeys "C-u" Unconditional
+      sendKeys "fixed@example.test\r" (Substring "Compose | Part")
+      sendKeys "y" (Substring "Query")
+      contents <- liftIO $ B.readFile (confdir </> "sentMail")
+      assertSubstr (field <> ": fixed@example.test") (B.unpack contents)
+      assertSubstr (B.unpack subject) (B.unpack contents)
+      assertSubstr (B.unpack body) (B.unpack contents)
+  | (label, field, key, overrides, warning) <-
+      [ ("invalid " <> field, field, key, [(field, "<unfinished-address")], "Failed reading")
+      | (field, key) <- [("From", "f"), ("To", "t"), ("Cc", "c"), ("Bcc", "b")]
+      ] <>
+      [ ("empty From", "From", "f", [("From", "")],
+          "From must contain at least one mailbox")
+      , ("missing recipients", "To", "t", [("To", "")],
+          "At least one recipient is required")
+      , ("empty recipient groups", "To", "t",
+          [("To", "To:;"), ("Cc", "Cc:;"), ("Bcc", "Bcc:;")],
+          "At least one recipient is required")
+      ]
+  ]
+
+
+testSendAllowsRecipientOnlyMessages :: [PurebredTestCase]
+testSendAllowsRecipientOnlyMessages =
+  [ purebredTmuxSession ("sending accepts " <> label) $ \step -> do
+      setEnvVarInSession "VISUAL" "true"
+      setEnvVarInSession "EDITOR" "true"
+      startApplication
+
+      step "compose without a To recipient"
+      sendKeys "m" (Substring "Compose: From")
+      sendKeys "Enter" (Substring "Compose: To")
+      sendKeys "Enter" (Substring "Subject:")
+      sendKeys "Recipient-only message\r" (Substring "Compose | Part")
+
+      step "set the only recipient"
+      sendKeys key (Substring ("Compose: " <> B.pack field))
+      sendKeys (recipient <> "\r") (Substring "Compose | Part")
+
+      step "send and verify the recipient headers"
+      sendKeys "y" (Substring "Query")
+      confdir <- view envConfigDir
+      sent <- liftIO $ B.readFile (confdir </> "sentMail")
+      let expected = B.unlines [B.pack field <> ": " <> B.pack recipient, "", "body"]
+      liftIO $ case (parseMail expected, parseMail sent) of
+        (Right original, Right actual) -> do
+          assertEqual "To" (view (headerTo defaultCharsets) original) (view (headerTo defaultCharsets) actual)
+          assertEqual "Cc" (view (headerCC defaultCharsets) original) (view (headerCC defaultCharsets) actual)
+          assertEqual "Bcc" (view (headerBCC defaultCharsets) original) (view (headerBCC defaultCharsets) actual)
+        result -> assertFailure ("Could not parse recipient headers: " <> show result)
+      findMail step "tag:sent"
+      maildir <- view envMaildir
+      assertFileAmountInMaildir (maildir </> "Sent" </> "cur") 1
+  | (label, field, key, recipient) <-
+      [ ("Cc-only recipients", "Cc", "c", "cc@example.test")
+      , ("Bcc-only recipients", "Bcc", "b", "bcc@example.test")
+      , ("a nonempty recipient group", "To", "t", "Team: member@example.test;")
+      ]
+  ]
 
 
 testSendFailureHandling :: PurebredTestCase

@@ -56,18 +56,15 @@ import Brick.Widgets.Dialog (handleDialogEvent)
 import Graphics.Vty (Event (..))
 import Control.Lens (Getter, _Left, assign, preview, to, use, view)
 import Control.Monad.State
-import Data.Attoparsec.Text (parseOnly)
 import Data.List (find)
 import Data.Text.Zipper (currentLine)
 import Data.Text.Zipper.Generic (GenericTextZipper)
 import qualified Data.Text as T
 import Prelude hiding (readFile, unlines)
 
-import Data.IMF.Text (mailboxList, addressList)
-
+import Purebred.Parser.Address (parseMailboxList, parseAddressList)
 import Purebred.Storage.Tags (parseTagOps)
 import Purebred.Types
-import Purebred.Types.Parser.Text (niceEndOfInput)
 import Purebred.UI.Validation (cancelValidation, dispatchValidation)
 import Purebred.UI.Widgets (editEditorL)
 import Purebred.UI.Notifications (makeWarning)
@@ -136,25 +133,25 @@ composeFromHandler, composeToHandler, composeCcHandler, composeBccHandler, manag
 composeFromHandler e = do
   Brick.zoom (asCompose . cFrom . editEditorL) (handleEditorVtyEvent e)
   runValidation
-    (preview (_Left . to (makeWarning ComposeFrom . T.pack)) . parseOnly (mailboxList <* niceEndOfInput))
+    (preview (_Left . to (makeWarning ComposeFrom . T.pack)) . parseMailboxList)
     (asCompose . cFrom . editEditorL)
 
 composeToHandler e = do
   Brick.zoom (asCompose . cTo . editEditorL) (handleEditorVtyEvent e)
   runValidation
-    (preview (_Left . to (makeWarning ComposeTo . T.pack)) . parseOnly (addressList <* niceEndOfInput))
+    (preview (_Left . to (makeWarning ComposeTo . T.pack)) . parseAddressList)
     (asCompose . cTo . editEditorL)
 
 composeCcHandler e = do
   Brick.zoom (asCompose . cCc . editEditorL) (handleEditorVtyEvent e)
   runValidation
-    (preview (_Left . to (makeWarning ComposeCc . T.pack)) . parseOnly (addressList <* niceEndOfInput))
+    (preview (_Left . to (makeWarning ComposeCc . T.pack)) . parseAddressList)
     (asCompose . cCc . editEditorL)
 
 composeBccHandler e = do
   Brick.zoom (asCompose . cBcc . editEditorL) (handleEditorVtyEvent e)
   runValidation
-    (preview (_Left . to (makeWarning ComposeBcc . T.pack)) . parseOnly (addressList <* niceEndOfInput))
+    (preview (_Left . to (makeWarning ComposeBcc . T.pack)) . parseAddressList)
     (asCompose . cBcc . editEditorL)
 
 manageMailTagHandler e = do

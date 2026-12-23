@@ -158,7 +158,7 @@ pipeToKeybindings =
 mailViewManageMailTagsKeybindings :: [Keybinding 'ViewMail 'ManageMailTagsEditor]
 mailViewManageMailTagsKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (abort *> switchView @'ViewMail @'ScrollingMailView)
-    , Keybinding (V.EvKey V.KEnter []) (done `focus` untoggleListItems @'ViewMail @'ScrollingMailView)
+    , Keybinding (V.EvKey V.KEnter []) (ifte done (noop !*> untoggleListItems @'ViewMail @'ScrollingMailView) noop)
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl]) (abort *> switchView @'ViewMail @'ScrollingMailView)
     ]
 
@@ -177,11 +177,11 @@ mailviewComposeToKeybindings :: [Keybinding 'ViewMail 'ComposeTo]
 mailviewComposeToKeybindings =
     [ Keybinding (V.EvKey V.KEsc []) (abort *> switchView @'ViewMail @'ScrollingMailView)
     , Keybinding (V.EvKey (V.KChar 'g') [V.MCtrl]) (abort *> switchView @'ViewMail @'ScrollingMailView)
-    , Keybinding (V.EvKey (V.KChar '\t') []) (done *> fromAddressBookMail *> switchView @'ViewMail @'ComposeTo)
+    , Keybinding (V.EvKey (V.KChar '\t') []) (fromAddressBookMail *> switchView @'ViewMail @'ComposeTo)
     , Keybinding (V.EvKey V.KEnter []) (
-        done `focus` (
+        ifte done (noop `focus` (
             invokeEditor ViewMail ScrollingMailView
             :: Action 'ComposeView 'ComposeListOfAttachments ()
-            )
+            )) noop
         )
     ]

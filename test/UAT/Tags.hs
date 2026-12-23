@@ -29,6 +29,7 @@ module UAT.Tags
   , testManageTagsOnMails
   , testManageTagsOnThreads
   , testMarkedScope
+  , testRejectsInvalidTaggingInputOnEnter
   , testSetsMailToRead
   , testShowsInvalidTaggingInput
   , testUpdatesReadState
@@ -284,6 +285,30 @@ testShowsInvalidTaggingInput = purebredTmuxSession "shows errors when tagging" $
 
     step "clear"
     sendKeys "BSpace" (Regex ("Labels: " <> buildAnsiRegex [] ["37"] [] <> "="))
+
+
+testRejectsInvalidTaggingInputOnEnter :: [PurebredTestCase]
+testRejectsInvalidTaggingInputOnEnter =
+  [ purebredTmuxSession ("rejects invalid " <> scope <> " tags on Enter") $
+      \step -> do
+        startApplication
+        sendKeys openKeys (Substring status)
+        sendKeys "`" (Substring prompt)
+
+        step "submit invalid tags without waiting for debounced validation"
+        sendKeys "=,\r" (Substring "Failed reading: unexpected ',' at offset 1") >>= put
+        assertRegexS ("Labels: " <> buildAnsiRegex [] ["37"] [] <> "=,")
+
+        step "correct the tags in the still-focused editor"
+        sendKeys "BSpace" (Regex ("Labels: " <> buildAnsiRegex [] ["37"] [] <> "="))
+        sendKeys "+validationTag\r" (Not (Substring "Labels:")) >>= put
+        assertSubstringS "validationTag"
+        assertConditionS (Not (Substring "Failed reading"))
+  | (scope, openKeys, status, prompt) <-
+      [ ("thread", "1", "Thread 1 of 5", "Tag current thread")
+      , ("mail", "Enter", "Message 1 of 1", "Tag current message")
+      ]
+  ]
 
 
 testUpdatesReadState :: PurebredTestCase

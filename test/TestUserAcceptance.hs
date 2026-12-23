@@ -41,14 +41,20 @@ import UAT.Composition
   , testReloadsThreadListAfterReply
   , testCursorPositionedEndOnReply
   , testShowsInvalidCompositionInput
+  , testRejectsInvalidCompositionInputOnEnter
+  , testRejectsInvalidGatheredInputOnEnter
   , testDiscardsMail
   , testKeepDraftMail
+  , testKeepDraftPreservesInvalidAddresses
+  , testKeepDraftPreservesUnicodeAddresses
   , testEditingMailHeaders
   , testEditAsNewDecodesNonASCIIHeaders
   , testRepliesToMailSuccessfully
   , testFromAddressIsProperlyReset
   , testUserCanAbortMailComposition
   , testSendMail
+  , testSendAllowsRecipientOnlyMessages
+  , testSendRejectsInvalidAddresses
   , testSendFailureHandling
   , testReplyRendersNonASCIIHeadersCorrectly
   , testGroupReply
@@ -95,6 +101,7 @@ import UAT.Tags
   , testManageTagsOnThreads
   , testMarkedScope
   , testShowsInvalidTaggingInput
+  , testRejectsInvalidTaggingInputOnEnter
   , testSetsMailToRead
   )
 import UAT.UndoRedo (testUndoRedo)
@@ -158,8 +165,11 @@ main = do
       , testEditingMailHeaders
       , testEditAsNewDecodesNonASCIIHeaders
       , testShowsInvalidCompositionInput
+      , testRejectsInvalidGatheredInputOnEnter
       , testShowsInvalidTaggingInput
       , testKeepDraftMail
+      , testKeepDraftPreservesInvalidAddresses
+      , testKeepDraftPreservesUnicodeAddresses
       , testDiscardsMail
       , testShowsNewMail
       , testConfirmDialogResets
@@ -184,3 +194,7 @@ main = do
       , testAddressBookExpansion
       , testUndoRedo
       ]
+      <> testRejectsInvalidCompositionInputOnEnter
+      <> testRejectsInvalidTaggingInputOnEnter
+      <> testSendRejectsInvalidAddresses
+      <> testSendAllowsRecipientOnlyMessages
