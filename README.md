@@ -69,34 +69,42 @@ In no particular order, planned features include:
 
 ## Try it
 
-Try out purebred with the following choices. Note well: apart from
-`cabal-install`, **none of the other options are tested by our CI**
-and may be broken, or out of date.
+Use the Nix flake or build from source with Cabal. Cabal builds are tested
+by CI; the Nix flake is not.
 
 ### Nix
 
-If you're using the nix package manager - whether on NixOS or any other Linux
-distribution - you can build purebred too. You can use try out purebred without
-installing it:
+The flake supports `x86_64-linux`, on NixOS or other Linux distributions
+with Nix installed. Enable the `nix-command` and `flakes` experimental
+features in your Nix configuration.
 
-```
-$ nix build && result/bin/purebred
+Try Purebred without cloning the repository or installing it into your profile:
+
+```sh
+$ nix run github:purebred-mua/purebred
 ```
 
-and `nix profile install` to install the application:
+Or install it into your profile:
 
+```sh
+$ nix profile install github:purebred-mua/purebred
+$ purebred
 ```
-$ nix profile install .#purebred-with-packages
-```
+
+From a cloned checkout, use `nix run .` or `nix build .` followed by
+`./result/bin/purebred`.
+
+The default package includes `purebred-icu` and wraps the executable with
+a GHC environment containing the libraries needed to compile your Haskell
+configuration through Dyre. You must still
+[enable the plugin](#character-set-support) in your configuration.
+Prefer this default over the unwrapped
+`#purebred` package. You still need to configure notmuch and a local mailer.
+
+Accept the flake's binary cache settings when prompted to use the
+haskell.nix caches.
 
 There is also a default.nix file to be used with legacy nix.
-
-### Arch Linux
-
-We officially don't support Arch Linux, but will support any packaging
-efforts. Please see
-[#352](https://github.com/purebred-mua/purebred/issues/352#issuecomment-567873060)
-for links to help building Purebred.
 
 ### Cabal
 
@@ -114,16 +122,75 @@ Make sure you have one of our supported GHC versions and
 # Update the package list needed for cabal to download dependencies
 $ cabal v2-update
 
-# Builds all dependencies, the purebred library and executable and
-# installs it to ~/.cabal/bin
+# Build the dependencies, library and executable
 $ cabal v2-build
-Resolving dependencies...
-Build profile: ...
-In order, the following will be built (use -v for more details):
- - ...
- - ...
+
+# Install the executable to ~/.cabal/bin
 $ cabal v2-install exe:purebred
 
-# start purebred
-$ ~/.cabal/bin/purebred
+# Start Purebred in the checkout's package environment
+$ cabal v2-exec -- env GHCOPTS="-package purebred" ~/.cabal/bin/purebred
 ```
+
+Purebred uses [Dyre](https://hackage.haskell.org/package/dyre) to compile
+`~/.config/purebred/purebred.hs` into a custom executable and run it.
+Installing the executable alone is therefore not enough for custom
+configuration: keep the matching GHC available, along with the `purebred`
+library and any packages imported by your configuration.
+
+The `cabal v2-exec` example above makes the checkout's build dependencies
+available to GHC; `GHCOPTS` exposes the `purebred` library to the configuration
+compiler. Add `-package <package-name>` for any additional packages that
+need exposing. To run outside the checkout, provide an equivalent GHC
+package environment containing those libraries. Rebuild your configuration
+against the matching libraries when upgrading Purebred.
+
+### Character set support
+
+Enable [purebred-icu](https://github.com/purebred-mua/purebred-icu) for
+broader character set support when decoding messages and headers.
+Installing the library alone does not enable it. Add it to the plugin
+list in `~/.config/purebred/purebred.hs`:
+
+```haskell
+import Purebred
+import qualified Purebred.Plugin.ICU as ICU
+
+main :: IO ()
+main = purebred
+  [ usePlugin ICU.plugin
+  -- , other plugins
+  ]
+```
+
+If you already have a configuration, keep your existing plugins and add
+`usePlugin ICU.plugin` to the list. Dyre recompiles the configuration
+when you next start Purebred.
+
+The default Nix flake package already provides the library and compiler
+environment. For Cabal builds, first install your distribution's ICU
+development package (for example, `libicu-dev` or `libicu-devel`) and
+`pkg-config`. Clone `purebred-icu` next to the Purebred checkout:
+
+```sh
+$ git clone https://github.com/purebred-mua/purebred-icu.git ../purebred-icu
+```
+
+Include both packages in `cabal.project.local`, preserving any other
+project settings and package entries:
+
+```cabal
+packages: . ../purebred-icu
+```
+
+Then install the executable and expose both libraries to GHC:
+
+```sh
+$ cabal v2-install exe:purebred
+$ cabal v2-install --lib purebred purebred-icu
+```
+
+Keep the matching GHC and its package environment available when running
+Purebred: Dyre needs them to compile your configuration. If you use
+`GHCOPTS` to control package visibility, include both `-package purebred`
+and `-package purebred-icu`.
