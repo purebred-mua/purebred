@@ -25,6 +25,11 @@ will be assigned a version and date when the first release is prepared.
   Hook and capability types support compile-time checks; explicit capability
   annotations can reject plugin upgrades that require broader access.
 - In-message text search and contextual keybinding help.
+- Configurable thread search ordering via `confNotmuch . nmThreadSort`,
+  including newest-first (the default) and oldest-first, with the current
+  order shown in the thread-list status bar. Press `o` in the thread list to
+  cycle through the orders and refresh the search, or bind the exported
+  `cycleThreadSort` action to another key.
 
 ### Known limitations
 

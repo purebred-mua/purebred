@@ -287,6 +287,31 @@ account selection. Configure Purebred's sender identities separately using
 `confComposeView . cvIdentities`; msmtp's `from` setting specifies the SMTP
 envelope sender.
 
+=== How can I change the thread sort order?
+
+Press `o` in the thread list to cycle through newest-first, oldest-first,
+message ID, and unsorted order. The `cycleThreadSort` action is exported by
+`Purebred` for custom keybindings. It automatically reruns the current search,
+selects the first result, and clears marks. The changed order lasts for the
+current session; `o` remains ordinary text input in editors.
+
+Thread searches show newest threads first by default. To show oldest threads
+first, add this setting to your `tweakConfig` plugin:
+
+[source,haskell]
+----
+set (confNotmuch . nmThreadSort) SortOldestFirst
+----
+
+The available orders are `SortNewestFirst`, `SortOldestFirst`, `SortMessageId`,
+and `SortUnsorted`, re-exported by `Purebred`. The date orders use the newest
+and oldest matching message dates in each thread, respectively.
+`SortMessageId` orders by message IDs; `SortUnsorted` leaves the ordering
+unspecified. The setting applies to both eager and lazy searches, including
+refreshes. The thread-list status bar shows the configured order as
+`Sort: newest`, `Sort: oldest`, `Sort: message ID`, or `Sort: unsorted`,
+including while editing a search and when there are no results.
+
 === How can I choose thread search loading behavior?
 
 Thread searches use eager loading by default. Eager searches return the

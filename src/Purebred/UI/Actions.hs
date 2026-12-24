@@ -67,6 +67,7 @@ module Purebred.UI.Actions (
   , listJumpToEnd
   , listJumpToStart
   , reloadList
+  , cycleThreadSort
   , toggleListItem
   , untoggleListItems
 
@@ -1366,6 +1367,17 @@ setThreadTags ops =
 reloadList :: Action 'Threads 'ListOfThreads ()
 reloadList = Action ["reload list of threads"] applySearch
 
+-- | Cycle through thread sort orders and rerun the current search.
+cycleThreadSort :: Action 'Threads 'ListOfThreads ()
+cycleThreadSort = Action ["cycle thread sort order"] $ do
+  modifying (asConfig . confNotmuch . nmThreadSort) next
+  applySearch
+  where
+    next SortNewestFirst = SortOldestFirst
+    next SortOldestFirst = SortMessageId
+    next SortMessageId = SortUnsorted
+    next SortUnsorted = SortNewestFirst
+
 -- | Selects the next unread mail in a thread.
 --
 selectNextUnread :: Action 'ViewMail 'ListOfMails ()
@@ -1572,10 +1584,11 @@ runSearch searchterms = do
   nextGen <- uses (asThreadsView . miListOfThreadsGeneration) nextGeneration
   chan <- use bChan
   strategy <- use (asConfig . confNotmuch . nmThreadLoadStrategy)
+  order <- use (asConfig . confNotmuch . nmThreadSort)
   oldNotifier <- use (asThreadsView . miListNotifier)
   (notify, notifier) <- liftIO $ listLengthNotifier chan nextGen
   r <- runExceptT   (Purebred.Storage.Client.getThreads
-    strategy notify searchterms server)
+    strategy order notify searchterms server)
   case r of
     Left e -> do
       liftIO $ killThread notifier

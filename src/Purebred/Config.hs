@@ -183,6 +183,7 @@ defaultConfig = do
       { _nmSearch = "tag:inbox"
       , _nmDatabase = dbPath
       , _nmThreadLoadStrategy = Eager
+      , _nmThreadSort = SortNewestFirst
       , _nmNewTag = "unread"
       , _nmDraftTag = "draft"
       , _nmSentTag = "sent"
