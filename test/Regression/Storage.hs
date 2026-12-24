@@ -37,6 +37,8 @@ import Control.Exception (evaluate)
 import Control.Monad.IO.Class (liftIO)
 import Data.Foldable (toList)
 import Data.Functor.Identity (Identity(..))
+import Data.List (sortOn)
+import Data.String (fromString)
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>))
@@ -55,12 +57,24 @@ import Purebred.Storage.Server
   (Command(WithReadOnlyDatabase), ResultBox, enqueue, startServer,
    stopServerForTest)
 import Purebred.Storage.Tags (TagOp(AddTag, RemoveTag))
-import Purebred.Types (ThreadLoadStrategy(Eager, Lazy))
+import Purebred.Types (NotmuchThread(..), ThreadLoadStrategy(Eager, Lazy))
 
 tests :: TestTree
 tests = dependentTestGroup "storage" AllFinish
   [ testCase "server continues after a read-only command" serverReadThenWrite
   , testCase "eager thread list loads complete result" eagerThreadList
+  , testCase "eager thread list sorts newest first"
+      (sortedThreadList Eager Notmuch.SortNewestFirst (reverse [1 .. numThreads]))
+  , testCase "eager thread list sorts oldest first"
+      (sortedThreadList Eager Notmuch.SortOldestFirst [1 .. numThreads])
+  , testCase "lazy thread list sorts newest first across chunks"
+      (sortedThreadList Lazy Notmuch.SortNewestFirst (reverse [1 .. numThreads]))
+  , testCase "lazy thread list sorts oldest first across chunks"
+      (sortedThreadList Lazy Notmuch.SortOldestFirst [1 .. numThreads])
+  , testCase "eager thread list sorts by message ID"
+      (sortedThreadList Eager Notmuch.SortMessageId messageIdOrder)
+  , testCase "lazy thread list sorts by message ID across chunks"
+      (sortedThreadList Lazy Notmuch.SortMessageId messageIdOrder)
   , testCase "read-only refresh sees immediate tag changes"
       immediateTagVisibility
   , testCase "partial read-only cursor does not retain writer lock"
@@ -85,9 +99,23 @@ eagerThreadList :: IO ()
 eagerThreadList = withSystemTempDirectory "purebred-storage-eager" $ \dir -> do
   server <- setup dir
   threads <- orFail =<< runExceptT
-    (getThreads Eager (\_ -> pure ()) "*" server)
+    (getThreads Eager Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
   length threads @?= numThreads
   stop server
+
+sortedThreadList :: ThreadLoadStrategy -> Notmuch.Sort -> [Int] -> IO ()
+sortedThreadList strategy order expected =
+  withSystemTempDirectory "purebred-storage-sort" $ \dir -> do
+    server <- setup dir
+    threads <- orFail =<< runExceptT
+      (getThreads strategy order (\_ -> pure ()) "*" server)
+    map _thSubject (toList threads) @?=
+      map (fromString . ("Independent thread " <>) . show) expected
+    stop server
+
+messageIdOrder :: [Int]
+messageIdOrder =
+  sortOn (\i -> "repro-" <> show i <> "@example.invalid") [1 .. numThreads]
 
 immediateTagVisibility :: IO ()
 immediateTagVisibility =
@@ -100,14 +128,14 @@ immediateTagVisibility =
     changeAndRefresh server = do
       Just unread <- pure (Notmuch.mkTag "unread")
       threads <- orFail =<< runExceptT
-        (getThreads Lazy (\_ -> pure ()) "*" server)
+        (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
       (firstThread:_) <- pure (toList threads)
       mails <- orFail =<< runExceptT
         (getThreadMessages (Identity firstThread) server)
       _ <- orFail =<< runExceptT
         (messageTagModify [RemoveTag unread] mails server)
       remaining <- orFail =<< runExceptT
-        (getThreads Lazy (\_ -> pure ()) "tag:unread" server)
+        (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "tag:unread" server)
       length remaining @?= numThreads - 1
 
 partialCursorDoesNotBlockWriter :: IO ()
@@ -119,7 +147,8 @@ partialCursorDoesNotBlockWriter =
     stop server
   where
     holdPartialCursor server dir = do
-      threads <- orFail =<< runExceptT (getThreads Lazy (\_ -> pure ()) "*" server)
+      threads <- orFail =<< runExceptT
+        (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
       _ <- evaluate (take 1 (toList threads))
       threadDelay 5000000
 
@@ -151,7 +180,8 @@ abandonedCursorCleansUp =
     stop server
   where
     loadAndAbandon server = do
-      threads <- orFail =<< runExceptT (getThreads Lazy (\_ -> pure ()) "*" server)
+      threads <- orFail =<< runExceptT
+        (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
       _ <- evaluate (take 1 (toList threads))
       pure ()
 
@@ -176,14 +206,14 @@ lazyListRace = withSystemTempDirectory "purebred-storage" $ \dir -> do
   server <- setup dir
   Just unread <- pure (Notmuch.mkTag "unread")
   firstThreads <- orFail =<< runExceptT
-    (getThreads Lazy (\_ -> pure ()) "*" server)
+    (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
   (firstThread:_) <- pure (toList firstThreads)
   mails <- orFail =<< runExceptT
     (getThreadMessages (Identity firstThread) server)
 
   replicateM_ 20 $ do
     threads <- orFail =<< runExceptT
-      (getThreads Lazy (\_ -> pure ()) "*" server)
+      (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
     -- a mail-check poller and a tagger, as in the real application
     poller <- async . forever . void . runExceptT $ countMessages "*" server
     tagger <- async . forever . forM_ [AddTag unread, RemoveTag unread] $ \op ->
@@ -197,7 +227,7 @@ lazyListRace = withSystemTempDirectory "purebred-storage" $ \dir -> do
 
   -- Many consumers at once, each forcing chunks and their ends.
   threads <- orFail =<< runExceptT
-    (getThreads Lazy (\_ -> pure ()) "*" server)
+    (getThreads Lazy Notmuch.SortNewestFirst (\_ -> pure ()) "*" server)
   forConcurrently_ [1 .. 8 :: Int] $ \_ -> length threads `seq` pure ()
   length threads @?= numThreads
   retireCursors server
@@ -232,7 +262,8 @@ setup dir = do
       , "To: test@example.invalid"
       , "Subject: Independent thread " <> show i
       , "Message-ID: <repro-" <> show i <> "@example.invalid>"
-      , "Date: Sat, 13 Dec 2025 10:00:00 +0000"
+      , "Date: " <> show (1 + i `div` 60) <> " Dec 2025 10:00:"
+          <> (if i `mod` 60 < 10 then "0" else "") <> show (i `mod` 60) <> " +0000"
       , ""
       , "body " <> show i
       ]

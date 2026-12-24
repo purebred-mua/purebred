@@ -84,6 +84,8 @@ import UAT.Navigation
   , testUserCanManipulateNMQuery
   , testUserCanSwitchBackToIndex
   , testStatusbarContext
+  , testThreadSortStatus
+  , testCycleThreadSort
   , testReadingProgress
   )
 import UAT.Search
@@ -134,6 +136,10 @@ main = do
     tests =
       [ testUserViewsMailSuccessfully
       , testStatusbarContext
+      , testThreadSortStatus "SortOldestFirst" "oldest"
+      , testThreadSortStatus "SortMessageId" "message ID"
+      , testThreadSortStatus "SortUnsorted" "unsorted"
+      , testCycleThreadSort
       , testReadingProgress
       , testMailBoundaryNavigationPreservesScroll
       , testUserCanManipulateNMQuery

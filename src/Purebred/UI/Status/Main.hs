@@ -128,9 +128,17 @@ focusedContext s = T.intercalate " | " $ case focusedViewWidget s of
     mails = view (asThreadsView . miMails) s
     markedThreads = view (asThreadsView . miMarkedThreads) s
     markedMails = view (asThreadsView . miMarkedMails) s
-    threadContext = currentItem "Thread" "threads" threads : markedIndicator markedThreads
+    threadContext =
+      currentItem "Thread" "threads" threads : markedIndicator markedThreads
+        <> ["Sort: " <> threadSortLabel (view (asConfig . confNotmuch . nmThreadSort) s)]
     messageContext = currentItem "Message" "messages" mails : markedIndicator markedMails
     attachmentPosition = currentItem "Attachment" "attachments" (views (asMailView . mvAttachments) lwl s)
+
+threadSortLabel :: Sort -> Text
+threadSortLabel SortNewestFirst = "newest"
+threadSortLabel SortOldestFirst = "oldest"
+threadSortLabel SortMessageId = "message ID"
+threadSortLabel SortUnsorted = "unsorted"
 
 readingProgress :: Viewport -> (Text, Int)
 readingProgress vp

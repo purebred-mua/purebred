@@ -27,6 +27,8 @@ module UAT.Navigation
   , testUserCanMoveBetweenThreads
   , testUserCanSwitchBackToIndex
   , testStatusbarContext
+  , testThreadSortStatus
+  , testCycleThreadSort
   , testReadingProgress
   ) where
 
@@ -36,6 +38,8 @@ import Control.Lens (view)
 import Control.Monad (replicateM_)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Text.Encoding as T
+import qualified Data.ByteString.Char8 as B
+import System.FilePath.Posix ((</>))
 import System.Process.Typed (proc, runProcess_)
 import Test.Tasty.Tmux
 
@@ -109,12 +113,11 @@ testStatusbarContext = purebredTmuxSession "status bar preserves editor context"
   \step -> do
     startApplication
     snapshot
-    assertSubstringS "Thread 1 of 5"
-    assertConditionS (Not (Substring "Thread 1 of 5 |"))
+    assertSubstringS "Thread 1 of 5 | Sort: newest"
 
     step "search keeps the thread position"
-    sendKeys ":" (Substring "Search mail | Thread 1 of 5")
-    sendKeys "Escape" (Substring "Thread 1 of 5")
+    sendKeys ":" (Substring "Search mail | Thread 1 of 5 | Sort: newest")
+    sendKeys "Escape" (Substring "Thread 1 of 5 | Sort: newest")
 
     step "tagging names the current thread as its target"
     sendKeys "`" (Substring "Tag current thread")
@@ -124,6 +127,7 @@ testStatusbarContext = purebredTmuxSession "status bar preserves editor context"
     sendKeys "Enter" (Substring "Message 1 of 1")
     snapshot
     assertRegexS "Message 1 of 1[[:space:]]+\\[-{20}\\] Top"
+    assertConditionS (Not (Substring "Sort:"))
     sendKeys "`" (Substring "Tag current message")
     sendKeys "Escape" (Substring "Message 1 of 1")
 
@@ -144,7 +148,68 @@ testStatusbarContext = purebredTmuxSession "status bar preserves editor context"
     sendKeys "m" (Substring "Compose: From")
     snapshot
     assertConditionS (Not (Substring "New:"))
+    assertConditionS (Not (Substring "Sort:"))
     assertSubstringS (T.encodeUtf8 "\x21b6 0 0 \x21b7")
+
+
+testThreadSortStatus :: String -> String -> PurebredTestCase
+testThreadSortStatus order label =
+  purebredTmuxSession ("status bar shows " <> label <> " thread sorting") $
+    \step -> do
+      confdir <- view envConfigDir
+      liftIO $ do
+        writeFile (confdir </> "purebred.hs") $ unlines
+          [ "import Purebred"
+          , "main :: IO ()"
+          , "main = purebred [usePlugin . tweakConfig $"
+          , "  set (confNotmuch . nmThreadSort) " <> order <> "]"
+          ]
+        precompileConfig confdir
+      startApplication
+      let context = B.pack ("Thread 1 of 5 | Sort: " <> label)
+      waitForCondition (Substring context) defaultRetries defaultBackoff
+
+      step "search preserves the configured thread sort indicator"
+      sendKeys ":" (Substring ("Search mail | " <> context))
+      sendKeys "C-u" Unconditional
+      sendLine "id:missing@example.invalid"
+        (Substring (B.pack ("No threads | Sort: " <> label)))
+
+
+testCycleThreadSort :: PurebredTestCase
+testCycleThreadSort = purebredTmuxSession "cycle thread sorting from the thread list" $
+  \step -> do
+    startApplication
+
+    step "o remains text input in the search editor"
+    sendKeys ":" (Substring "Search mail | Thread 1 of 5 | Sort: newest")
+    sendKeys "o" (Regex "Query:.*tag:inboxo")
+    sendKeys "Escape" (Substring "Thread 1 of 5 | Sort: newest")
+
+    step "cycling refreshes results and clears marks"
+    sendKeys "*" (Substring "Thread 2 of 5 | 1 marked")
+    sendKeys "o" (Regex (selectedListItem <> "Jan'70.*Example multipart/mixed"))
+    snapshot
+    assertSubstringS "Thread 1 of 5 | Sort: oldest"
+    assertConditionS (Not (Substring " marked"))
+
+    step "cycling reaches message ID and unsorted orders"
+    sendKeys "o" (Regex (selectedListItem <> "Feb'17.*WIP Refactor"))
+    snapshot
+    assertSubstringS "Thread 1 of 5 | Sort: message ID"
+    sendKeys "o" (Substring "Thread 1 of 5 | Sort: unsorted")
+
+    step "cycling wraps back to newest-first"
+    sendKeys "o" (Regex (selectedListItem <> "Aug'17.*Testmail with whitespace"))
+    snapshot
+    assertSubstringS "Thread 1 of 5 | Sort: newest"
+
+    step "cycling preserves the current search"
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "C-u" Unconditional
+    sendLine "subject:Purebred" (Substring "Thread 1 of 1 | Sort: newest")
+    sendKeys "o" (Substring "Thread 1 of 1 | Sort: oldest")
+    sendKeys ":" (Regex "Query:.*subject:Purebred")
 
 
 testUserCanMoveBetweenThreads :: PurebredTestCase

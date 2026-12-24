@@ -210,24 +210,27 @@ countMessages expr = runCommand $ \db ->
   withQuery db (Notmuch.Bare $ T.unpack expr)
     Notmuch.queryCountMessages
 
--- | Creates a vector of threads from a free-form search term
+-- | Creates a collection of threads in the requested sort order from a
+-- free-form search term.
 --
 -- The result is lazy, but libnotmuch/Xapian/talloc are not thread
 -- safe, so the libnotmuch calls that produce each chunk run on the
 -- server.  The server owns a cursor over the thread iterator.
 getThreads
   :: ThreadLoadStrategy
+  -> Notmuch.Sort
   -> (ListLength -> IO ())
   -> Call T.Text (Items NotmuchThread)
-getThreads strategy notify expr server = case strategy of
-  Eager -> getThreadsEager notify expr server
-  Lazy -> getThreadsLazy notify expr server
+getThreads strategy order notify expr server = case strategy of
+  Eager -> getThreadsEager order notify expr server
+  Lazy -> getThreadsLazy order notify expr server
 
 getThreadsEager
-  :: (ListLength -> IO ()) -> Call T.Text (Items NotmuchThread)
-getThreadsEager notify expr server =
+  :: Notmuch.Sort -> (ListLength -> IO ()) -> Call T.Text (Items NotmuchThread)
+getThreadsEager order notify expr server =
   runReadCommand (\db ->
     withQuery db (Notmuch.Bare $ T.unpack expr) $ \query -> do
+      Notmuch.querySetSort order query
       threads <- Notmuch.threads query
       xs <- liftIO $ traverse
         (\thread -> threadToThread thread `finally` Notmuch.threadClose thread)
@@ -236,10 +239,11 @@ getThreadsEager notify expr server =
       pure $ fromList (max 1 (length xs)) xs) server
 
 getThreadsLazy
-  :: (ListLength -> IO ()) -> Call T.Text (Items NotmuchThread)
-getThreadsLazy notify expr server = do
+  :: Notmuch.Sort -> (ListLength -> IO ()) -> Call T.Text (Items NotmuchThread)
+getThreadsLazy order notify expr server = do
   ReadCursor value release epoch revision revisionCheck <- leaseReadCommand (\db -> do
     query <- Notmuch.query db (Notmuch.Bare $ T.unpack expr)
+    Notmuch.querySetSort order query
     ts <- Notmuch.threads query `catchError` \err ->
       liftIO (Notmuch.queryClose query) *> throwError err
     liftIO $ do

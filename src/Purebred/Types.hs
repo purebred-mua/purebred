@@ -159,6 +159,7 @@ module Purebred.Types
   , nmSearch
   , nmDatabase
   , nmThreadLoadStrategy
+  , nmThreadSort
   , nmNewTag
   , nmDraftTag
   , nmSentTag
@@ -166,6 +167,7 @@ module Purebred.Types
   , nmHasNewMailCheckDelay
   , Delay(..)
   , Tag
+  , Sort(..)
 
   -- ** Mail Viewer
   , MailViewSettings(..)
@@ -271,7 +273,7 @@ import Data.Time (UTCTime)
 import qualified Data.CaseInsensitive as CI
 import qualified Data.Vector as V
 
-import Notmuch (Tag)
+import Notmuch (Sort(..), Tag)
 import Data.MIME
 
 import qualified Brick.Haskeline as HB
@@ -500,6 +502,8 @@ data NotmuchSettings =
     , _nmDatabase :: FilePath -- ^ The 'FilePath' to the database.
     , _nmThreadLoadStrategy :: ThreadLoadStrategy
     -- ^ Whether thread search results are eager or lazily chunked.
+    , _nmThreadSort :: Sort
+    -- ^ Ordering of thread search results. Defaults to 'SortNewestFirst'.
     , _nmNewTag :: Tag -- ^ The 'Tag' indicating a new mail or thread.
     , _nmDraftTag :: Tag -- ^ The 'Tag' to attach mails during composition when saved as drafts.
     , _nmSentTag :: Tag -- ^ The 'Tag' to attach to mails once successfully sent.
@@ -508,7 +512,21 @@ data NotmuchSettings =
     -- ^ The interval in which Purebred queries for new mail. Set to 'Nothing' to disable
     -- the check.
     }
-  deriving (Generic, NFData)
+  deriving (Generic)
+
+instance NFData NotmuchSettings where
+  -- Notmuch.Sort has no NFData instance; force its enumeration value instead.
+  rnf nm = rnf
+    ( _nmSearch nm
+    , _nmDatabase nm
+    , _nmThreadLoadStrategy nm
+    , fromEnum (_nmThreadSort nm)
+    , _nmNewTag nm
+    , _nmDraftTag nm
+    , _nmSentTag nm
+    , _nmHasNewMailSearch nm
+    , _nmHasNewMailCheckDelay nm
+    )
 
 data ThreadLoadStrategy
   = Eager -- ^ Load the complete stable result before showing it.
@@ -524,6 +542,9 @@ nmDatabase = lens _nmDatabase (\nm x -> nm { _nmDatabase = x })
 nmThreadLoadStrategy :: Lens' NotmuchSettings ThreadLoadStrategy
 nmThreadLoadStrategy =
   lens _nmThreadLoadStrategy (\nm x -> nm { _nmThreadLoadStrategy = x })
+
+nmThreadSort :: Lens' NotmuchSettings Sort
+nmThreadSort = lens _nmThreadSort (\nm x -> nm { _nmThreadSort = x })
 
 nmNewTag :: Lens' NotmuchSettings Tag
 nmNewTag = lens _nmNewTag (\nm x -> nm { _nmNewTag = x })
