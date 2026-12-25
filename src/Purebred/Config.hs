@@ -188,6 +188,7 @@ defaultConfig = do
       , _nmNewTag = "unread"
       , _nmDraftTag = "draft"
       , _nmSentTag = "sent"
+      , _nmRepliedTag = "replied"
       , _nmHasNewMailSearch = "tag:inbox and tag:unread"
       , _nmHasNewMailCheckDelay = Just (Seconds 3)
       }
@@ -272,19 +273,12 @@ tagReplacementMapAscii = M.fromList
 -- * @flagged@ → 📌
 -- * @attachment@ → 📎
 -- * @inbox@ → 📥
--- * @replied@ → ↩️
+-- * @replied@ → 🔄
 --
 tagReplacementMapEmoji :: M.Map T.Text T.Text
 tagReplacementMapEmoji = M.fromList
   [ ("flagged", "📌")
   , ("attachment", "📎")
   , ("inbox", "📥")
-  -- Note: there's a trailing space here because most terminals render
-  -- it as a double-width char but only advance the cursor one position.
-  --
-  -- That is because this emoji is U+21A9 (↩) + U+FE0F (Variation selector
-  -- 16) which in this context is "emoji presentation selector".  So
-  -- terminals see it as a single-width character.
-  --
-  , ("replied", "↩️ ")
+  , ("replied", "🔄")
   ]

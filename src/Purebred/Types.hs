@@ -82,6 +82,7 @@ module Purebred.Types
     -- ** Mail Viewer
   , MailView(..)
   , mvMail
+  , mvMailId
   , mvBody
   , mvAttachments
   , mvSaveToDiskPath
@@ -93,6 +94,9 @@ module Purebred.Types
 
     -- ** Mail Composer
   , Compose(..)
+  , ComposeIntent(..)
+  , ComposeLifecycle(..)
+  , iReply
   , RawHeaders(..)
   , rhFrom
   , rhTo
@@ -112,6 +116,9 @@ module Purebred.Types
   , cSubject
   , cAttachments
   , cKeepDraft
+  , cIntent
+  , cLifecycle
+  , cHeaders
   , ConfirmDraft(..)
 
     -- ** File Browser
@@ -164,6 +171,7 @@ module Purebred.Types
   , nmNewTag
   , nmDraftTag
   , nmSentTag
+  , nmRepliedTag
   , nmHasNewMailSearch
   , nmHasNewMailCheckDelay
   , Delay(..)
@@ -372,6 +380,7 @@ data HeadersState = ShowAll | Filtered
 
 data MailView = MailView
     { _mvMail :: Maybe MIMEMessage
+    , _mvMailId :: Maybe B.ByteString -- ^ Notmuch ID of the displayed message.
     , _mvBody :: BodyPresentation
     , _mvHeadersState :: HeadersState
     , _mvAttachments :: L.List Name WireEntity
@@ -385,6 +394,9 @@ data MailView = MailView
 
 mvMail :: Lens' MailView (Maybe MIMEMessage)
 mvMail = lens _mvMail (\mv pm -> mv { _mvMail = pm })
+
+mvMailId :: Lens' MailView (Maybe B.ByteString)
+mvMailId = lens _mvMailId (\mv mid -> mv { _mvMailId = mid })
 
 mvHeadersState :: Lens' MailView HeadersState
 mvHeadersState = lens _mvHeadersState (\mv hs -> mv { _mvHeadersState = hs })
@@ -466,6 +478,21 @@ vhBcc = lens _vhBcc (\h x -> h { _vhBcc = x })
 vhSubject :: Lens' ValidatedHeaders T.Text
 vhSubject = lens _vhSubject (\h x -> h { _vhSubject = x })
 
+data ComposeIntent
+  = NewMail
+  | Forward
+  | Reply ReplyMode B.ByteString
+  -- ^ Reply mode and the original message ID, without angle brackets.
+
+iReply :: Prism' ComposeIntent (ReplyMode, B.ByteString)
+iReply = prism' (uncurry Reply) $ \intent ->
+  case intent of
+    Reply mode messageId -> Just (mode, messageId)
+    _ -> Nothing
+
+data ComposeLifecycle = Idle | Active
+  deriving stock (Eq, Show)
+
 data Compose = Compose
     { _cFrom :: StatefulEditor T.Text Name
     , _cTo :: StatefulEditor T.Text Name
@@ -474,6 +501,9 @@ data Compose = Compose
     , _cSubject :: StatefulEditor T.Text Name
     , _cAttachments :: L.List Name MIMEMessage
     , _cKeepDraft :: Dialog ConfirmDraft Name
+    , _cIntent :: ComposeIntent
+    , _cLifecycle :: ComposeLifecycle
+    , _cHeaders :: Headers -- ^ Threading headers stored independently of MIME parts.
     }
 
 cFrom :: Lens' Compose (StatefulEditor T.Text Name)
@@ -497,6 +527,15 @@ cAttachments = lens _cAttachments (\c x -> c { _cAttachments = x })
 cKeepDraft :: Lens' Compose (Dialog ConfirmDraft Name)
 cKeepDraft = lens _cKeepDraft (\c x -> c { _cKeepDraft = x })
 
+cIntent :: Lens' Compose ComposeIntent
+cIntent = lens _cIntent (\c x -> c { _cIntent = x })
+
+cLifecycle :: Lens' Compose ComposeLifecycle
+cLifecycle = lens _cLifecycle (\c x -> c { _cLifecycle = x })
+
+cHeaders :: Lens' Compose Headers
+cHeaders = lens _cHeaders (\c x -> c { _cHeaders = x })
+
 data NotmuchSettings =
   NotmuchSettings
     { _nmSearch :: T.Text -- ^ The default query used on startup.
@@ -508,6 +547,7 @@ data NotmuchSettings =
     , _nmNewTag :: Tag -- ^ The 'Tag' indicating a new mail or thread.
     , _nmDraftTag :: Tag -- ^ The 'Tag' to attach mails during composition when saved as drafts.
     , _nmSentTag :: Tag -- ^ The 'Tag' to attach to mails once successfully sent.
+    , _nmRepliedTag :: Tag -- ^ The 'Tag' for original messages that have been successfully replied to.
     , _nmHasNewMailSearch :: T.Text -- ^ Search carried out by Purebred to determine the number of new mail.
     , _nmHasNewMailCheckDelay :: Maybe Delay
     -- ^ The interval in which Purebred queries for new mail. Set to 'Nothing' to disable
@@ -522,9 +562,7 @@ instance NFData NotmuchSettings where
     , _nmDatabase nm
     , _nmThreadLoadStrategy nm
     , fromEnum (_nmThreadSort nm)
-    , _nmNewTag nm
-    , _nmDraftTag nm
-    , _nmSentTag nm
+    , (_nmNewTag nm, _nmDraftTag nm, _nmSentTag nm, _nmRepliedTag nm)
     , _nmHasNewMailSearch nm
     , _nmHasNewMailCheckDelay nm
     )
@@ -555,6 +593,9 @@ nmDraftTag = lens _nmDraftTag (\nm x -> nm { _nmDraftTag = x })
 
 nmSentTag :: Lens' NotmuchSettings Tag
 nmSentTag = lens _nmSentTag (\nm x -> nm { _nmSentTag = x })
+
+nmRepliedTag :: Lens' NotmuchSettings Tag
+nmRepliedTag = lens _nmRepliedTag (\nm x -> nm { _nmRepliedTag = x })
 
 nmHasNewMailSearch :: Lens' NotmuchSettings T.Text
 nmHasNewMailSearch = lens _nmHasNewMailSearch (\nm x -> nm { _nmHasNewMailSearch = x })

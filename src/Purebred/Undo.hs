@@ -20,7 +20,8 @@
 {-| Undo System -}
 module Purebred.Undo
   ( maxUndo
-  , recordUndo
+  , recordTagChanges
+  , reconcileTags
   , popApply
   , applyTagOps
   , applyTagOpsWithUndo

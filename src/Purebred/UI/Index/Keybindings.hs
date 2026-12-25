@@ -33,9 +33,9 @@ browseThreadsKeybindings =
     , Keybinding (V.EvKey (V.KChar 'q') []) quit
     , Keybinding (V.EvKey V.KEnter []) (displayThreadMails !*> selectNextUnread !*> displayMail)
     , Keybinding (V.EvKey (V.KChar ':') []) (switchView @'Threads @'SearchThreadsEditor)
-    , Keybinding (V.EvKey (V.KChar 'm') []) (switchView @'Threads @'ComposeFrom)
+    , Keybinding (V.EvKey (V.KChar 'm') []) (ifte hasActiveCompose noop (setCompositionActive *> switchView @'Threads @'ComposeFrom))
     , Keybinding (V.EvKey (V.KChar '`') []) (switchView @'Threads @'ManageThreadTagsEditor)
-    , Keybinding (V.EvKey (V.KChar '\t') []) switchComposeEditor
+    , Keybinding (V.EvKey (V.KChar '\t') []) (ifte hasActiveCompose (switchView @'ComposeView @'ComposeListOfAttachments) noop)
     , Keybinding (V.EvKey (V.KChar '?') []) (switchView @'Help @'ScrollingHelpView)
     , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'j') []) listDown

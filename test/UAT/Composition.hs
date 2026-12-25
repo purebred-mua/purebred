@@ -38,6 +38,10 @@ module UAT.Composition
   , testRejectsInvalidGatheredInputOnEnter
   , testReloadsThreadListAfterReply
   , testRepliesToMailSuccessfully
+  , testReplyPreservesThreadingHeaders
+  , testReplyPreservesThreadingHeadersWithAttachment
+  , testReplyMarksOriginalRepliedAfterSend
+  , testReplyTagPreservesChangesAndSupportsUndoRedo
   , testReplyRendersNonASCIIHeadersCorrectly
   , testSendFailureHandling
   , testSendMail
@@ -59,12 +63,13 @@ import qualified Data.ByteString.Lazy as LB
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
+import Control.Monad (when)
 
-import Control.Lens (view)
+import Control.Lens (at, view)
 import Data.MIME
-  ( defaultCharsets, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
+  ( defaultCharsets, headers, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
 import System.Directory
-  ( doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameDirectory )
+  ( createDirectory, doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameDirectory )
 import System.Process.Typed
   ( byteStringInput, proc, readProcess_, readProcessStdout_, setStdin )
 import Test.Tasty.HUnit (assertEqual, assertFailure)
@@ -660,6 +665,238 @@ testRepliesToMailSuccessfully = purebredTmuxSession "replies to mail successfull
     assertSubstr "> This is a test mail for purebred" decoded
 
 
+testReplyPreservesThreadingHeaders :: PurebredTestCase
+testReplyPreservesThreadingHeaders = replyThreadingHeadersTest False
+
+testReplyPreservesThreadingHeadersWithAttachment :: PurebredTestCase
+testReplyPreservesThreadingHeadersWithAttachment = replyThreadingHeadersTest True
+
+replyThreadingHeadersTest :: Bool -> PurebredTestCase
+replyThreadingHeadersTest withAttachment =
+  purebredTmuxSession title $ \step -> do
+    let body = "Original body for reply threading"
+        original = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Reply threading regression"
+          , "Message-ID: <reply-parent@example.test>"
+          , "References: <reply-root@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    step "insert a message with an existing References chain"
+    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+      proc "notmuch"
+        [ "--config=" <> notmuchcfg, "insert", "--folder", "reply-headers"
+        , "--create-folder"
+        ]
+    startApplication
+    findMail step "id:reply-parent@example.test"
+    sendKeys "Enter" (Substring body)
+
+    step "reply and return from the external editor"
+    sendKeys "r" (Substring ("> " <> body))
+    sendLine ": x" (Substring "Compose | Part")
+
+    step "edit the reply body again"
+    sendKeys "e" (Substring ("> " <> body))
+    sendKeys "oEdited reply body" (Substring "Edited reply body")
+    sendKeys "Escape" Unconditional
+    sendLine ": x" (Substring "Compose | Part")
+
+    when withAttachment $ do
+      step "add a file attachment to force multipart assembly"
+      confdir <- view envConfigDir
+      let attachmentDir = confdir </> "attachments"
+      liftIO $ do
+        createDirectory attachmentDir
+        B.writeFile (attachmentDir </> "threading.txt") "Reply attachment payload"
+      sendKeys "a" (Substring "Path:")
+      sendKeys ":" Unconditional
+      sendKeys "C-u" Unconditional
+      sendLine attachmentDir (Substring "threading.txt")
+      sendKeys "G" (Regex (buildAnsiRegex [] [] ["43"] <> "threading.txt"))
+      sendKeys "Enter" (Substring "Compose | Part") >>= put
+      assertSubstringS "2 of 2"
+      assertSubstringS "threading.txt"
+
+    step "send the reply and inspect its top-level threading headers"
+    sendKeys "y" (Substring "Query")
+    confdir <- view envConfigDir
+    sent <- liftIO $ B.readFile (confdir </> "sentMail")
+    liftIO $ case parseMail sent of
+      Left err -> assertFailure $ "sent reply: " <> err
+      Right msg -> do
+        when withAttachment $
+          assertEqual "sent message is multipart/mixed" True
+            (maybe False (B.isPrefixOf "multipart/mixed")
+              (view (headers . at "content-type") msg))
+        assertEqual "In-Reply-To identifies the parent"
+          (Just "<reply-parent@example.test>")
+          (B.strip <$> view (headers . at "in-reply-to") msg)
+        assertEqual "References preserves the chain and appends the parent"
+          (Just ["<reply-root@example.test>", "<reply-parent@example.test>"])
+          (B.words <$> view (headers . at "references") msg)
+  where
+    title
+      | withAttachment = "reply with an attachment preserves top-level threading headers"
+      | otherwise = "reply preserves threading headers after editing"
+
+
+testReplyMarksOriginalRepliedAfterSend :: PurebredTestCase
+testReplyMarksOriginalRepliedAfterSend =
+  purebredTmuxSession "reply marks original replied only after successful send" $ \step -> do
+    let body = "Original body for replied tag"
+        firstBody = "First message before marking and replying"
+        first = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Replied tag regression"
+          , "Date: Fri, 25 Dec 2026 10:00:00 +0000"
+          , "Message-ID: <replied-tag-first@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , firstBody
+          ]
+        original = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Replied tag regression"
+          , "Date: Fri, 25 Dec 2026 11:00:00 +0000"
+          , "Message-ID: <replied-tag-parent@example.test>"
+          , "In-Reply-To: <replied-tag-first@example.test>"
+          , "References: <replied-tag-first@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    let assertRepliedCount messageId expected = do
+          count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+            [ "--config=" <> notmuchcfg, "count"
+            , "id:" <> messageId <> " and tag:replied"
+            ]
+          liftIO $ assertEqual ("message's replied tag: " <> messageId) expected count
+        assertOriginalRepliedCount = assertRepliedCount "replied-tag-first@example.test"
+    step "insert two messages in a thread without the replied tag"
+    mapM_ (\message -> liftIO $ readProcess_ $
+      setStdin (byteStringInput (LB.fromStrict message)) $
+        proc "notmuch"
+          [ "--config=" <> notmuchcfg, "insert", "--folder", "reply-tags"
+          , "--create-folder", "-replied"
+          ]) [first, original]
+    setEnvVarInSession "PUREBRED_SEND_FAIL" "1"
+    startApplication
+    findMail step "id:replied-tag-first@example.test"
+    sendKeys "Enter" (Substring firstBody)
+
+    step "marking advances selection without changing the displayed reply target"
+    sendKeys "*" (Substring "Message 2 of 2") >>= put
+    assertSubstringS firstBody
+
+    step "starting a reply does not mark the original replied"
+    sendKeys "r" (Substring ("> " <> firstBody))
+    sendLine ": x" (Substring "Compose | Part")
+    assertOriginalRepliedCount "0\n"
+
+    step "a failed send does not mark the original replied"
+    sendKeys "y" (Substring "PUREBRED_SEND_FAIL")
+    assertOriginalRepliedCount "0\n"
+
+    step "a successful retry marks the original replied"
+    sendKeys "y" (Substring "Query")
+    confdir <- view envConfigDir
+    assertMailSuccessfullyParsed (confdir </> "sentMail")
+    assertOriginalRepliedCount "1\n"
+    assertRepliedCount "replied-tag-parent@example.test" "0\n"
+    sent <- liftIO $ B.readFile (confdir </> "sentMail")
+    liftIO $ case parseMail sent of
+      Left err -> assertFailure $ "sent reply: " <> err
+      Right msg -> assertEqual "reply identifies the displayed, not selected message"
+        (Just "<replied-tag-first@example.test>")
+        (B.strip <$> view (headers . at "in-reply-to") msg)
+
+    step "the original thread immediately shows the replied indicator"
+    snapshot
+    assertConditionS (Regex
+      ("\\([0-9]+\\)[[:space:]]+I?r[[:space:]]"
+        <> "[^\n]*Replied tag regression"))
+
+
+testReplyTagPreservesChangesAndSupportsUndoRedo :: PurebredTestCase
+testReplyTagPreservesChangesAndSupportsUndoRedo =
+  purebredTmuxSession "reply tag preserves newer tags and supports undo and redo" $ \step -> do
+    let body = "Original body for reply tag undo"
+        original = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Reply tag undo regression"
+          , "Message-ID: <reply-tag-undo@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    let readParentTags = do
+          output <- liftIO $ readProcessStdout_ $ proc "notmuch"
+            [ "--config=" <> notmuchcfg, "search", "--output=tags"
+            , "id:reply-tag-undo@example.test"
+            ]
+          pure (sort (B.lines (LB.toStrict output)))
+        assertParentTags expected = do
+          actual <- readParentTags
+          liftIO $ assertEqual "original message's complete tag set" expected actual
+    step "insert the original message without the replied tag"
+    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+      proc "notmuch"
+        [ "--config=" <> notmuchcfg, "insert", "--folder", "reply-tag-undo"
+        , "--create-folder", "-replied"
+        ]
+    startApplication
+    findMail step "id:reply-tag-undo@example.test"
+    sendKeys "Enter" (Substring body)
+
+    step "prepare a reply and suspend the composition"
+    sendKeys "r" (Substring ("> " <> body))
+    sendLine ": x" (Substring "Compose | Part")
+    sendKeys "Tab" (Substring "Query")
+
+    step "change the original's tags while the reply is in progress"
+    sendKeys "Enter" (Substring body)
+    sendKeys "`" (Substring "Tag current message")
+    sendLine "+while-composing" (Not (Substring "Labels:")) >>= put
+    assertSubstringS "while-composing"
+    before <- readParentTags
+    liftIO $ do
+      assertEqual "the new tag is present before sending" True ("while-composing" `elem` before)
+      assertEqual "the reply is not yet tagged" False ("replied" `elem` before)
+    sendKeys "q" (Substring "Query")
+    sendKeys "Tab" (Substring "Compose | Part")
+
+    step "sending preserves the newer tags and adds replied"
+    sendKeys "y" (Substring "Query")
+    confdir <- view envConfigDir
+    assertMailSuccessfullyParsed (confdir </> "sentMail")
+    let after = sort ("replied" : before)
+    assertParentTags after
+
+    step "undo removes only replied, not the earlier manual tag change"
+    sendKeys "C-u" (Substring "undo: 1 message") >>= put
+    assertSubstringS "while-composing"
+    assertParentTags before
+
+    step "redo restores replied and preserves the other tags"
+    sendKeys "C-r" (Substring "redo: 1 message") >>= put
+    assertSubstringS "while-composing"
+    assertParentTags after
+
+
 testFromAddressIsProperlyReset :: PurebredTestCase
 testFromAddressIsProperlyReset = purebredTmuxSession "from address is reset to configured identity" $
   \step -> do
@@ -972,19 +1209,39 @@ testEditAsNewDecodesNonASCIIHeaders =
           , "Cc: =?utf-8?B?UsOzbWFu?= Joost <cc@example.test>"
           , "Bcc: =?utf-8?Q?R=C3=B3man_Joost?= <bcc@example.test>"
           , "Subject: =?utf-8?Q?R=C3=A9sum=C3=A9?="
+          , "Date: Fri, 25 Dec 2026 10:00:00 +0000"
           , "Message-ID: <edit-as-new-utf8@example.test>"
           , "MIME-Version: 1.0"
           , "Content-Type: text/plain; charset=us-ascii"
           , ""
           , "Edit as new with encoded headers"
           ]
-    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
-      proc "notmuch" ["--config=" <> notmuchcfg, "insert", "--folder", "utf8", "--create-folder"]
+        selectedDraft = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Selected draft must survive"
+          , "Date: Fri, 25 Dec 2026 11:00:00 +0000"
+          , "Message-ID: <edit-as-new-selected@example.test>"
+          , "References: <edit-as-new-utf8@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , "Do not delete this selected draft"
+          ]
+    mapM_ (\message -> liftIO $ readProcess_ $
+      setStdin (byteStringInput (LB.fromStrict message)) $
+        proc "notmuch"
+          ["--config=" <> notmuchcfg, "insert", "--folder", "utf8", "--create-folder", "+draft"])
+      [original, selectedDraft]
     startApplication
     findMail step "id:edit-as-new-utf8@example.test"
 
     step "open mail"
     sendKeys "Enter" (Substring "Edit as new with encoded headers")
+
+    step "mark the displayed draft and select a different draft"
+    sendKeys "*" (Substring "Message 2 of 2") >>= put
+    assertSubstringS "Edit as new with encoded headers"
 
     step "edit as new"
     sendKeys "e" (Substring "Compose | Part") >>= put
@@ -994,12 +1251,23 @@ testEditAsNewDecodesNonASCIIHeaders =
     assertSubstringS $ T.encodeUtf8 "Bcc: \"Róman Joost\" <bcc@example.test>"
     assertSubstringS $ T.encodeUtf8 "Subject: Résumé"
 
+    step "only the displayed draft is consumed"
+    mapM_ (\(messageId, expected) -> do
+      count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+        ["--config=" <> notmuchcfg, "count", "id:" <> messageId]
+      liftIO $ assertEqual ("remaining draft: " <> messageId) expected count)
+      [ ("edit-as-new-utf8@example.test", "0\n")
+      , ("edit-as-new-selected@example.test", "1\n")
+      ]
+
     step "send mail"
     sendKeys "y" (Substring "Query")
     testdir <- view envConfigDir
     sent <- liftIO $ B.readFile (testdir </> "sentMail")
     liftIO $ case (parseMail original, parseMail sent) of
       (Right expected, Right actual) -> do
+        assertEqual "displayed draft body"
+          True (B.isInfixOf "Edit as new with encoded headers" sent)
         assertEqual "From" (view (headerFrom defaultCharsets) expected) (view (headerFrom defaultCharsets) actual)
         assertEqual "To" (view (headerTo defaultCharsets) expected) (view (headerTo defaultCharsets) actual)
         assertEqual "Cc" (view (headerCC defaultCharsets) expected) (view (headerCC defaultCharsets) actual)

@@ -77,7 +77,8 @@ module Purebred.UI.Actions (
   , setUnread
   , displayThreadMails
   , toggleHeaders
-  , switchComposeEditor
+  , hasActiveCompose
+  , setCompositionActive
   , senderReply
   , groupReply
   , attachmentSenderReply
@@ -135,7 +136,7 @@ import qualified Brick.Widgets.FileBrowser as FB
 import Brick.Widgets.Dialog (dialog, dialogSelection, Dialog)
 import Network.Mime (defaultMimeLookup)
 import Data.Kind (Type)
-import Data.Either (fromRight, isRight)
+import Data.Either (fromRight)
 import Data.Bifunctor (first)
 import Data.CaseInsensitive (CI)
 import qualified Data.Text as T
@@ -167,7 +168,7 @@ import Control.Concurrent.STM
   , takeTMVar, tryPutTMVar, writeTVar
   )
 import qualified Control.Concurrent.Async as Async
-import Control.Monad (unless, when, void, (>=>))
+import Control.Monad (when, void, (>=>))
 import Control.Monad.Reader (runReaderT)
 import Control.Monad.State
   ( MonadState, StateT, execStateT, get, gets, modify, put )
@@ -185,7 +186,8 @@ import qualified Data.IMF.Text as AddressText
 import Data.MIME
 import qualified Purebred.Storage.Client
 import Purebred.Undo
-  (applyTagOps, applyTagOpsWithUndo, applyThreadTagOpsWithUndo, popApply, runForward, runReverse)
+  (applyTagOps, applyTagOpsWithUndo, applyThreadTagOpsWithUndo
+  , popApply, runForward, runReverse, reconcileTags, recordTagChanges)
 import Purebred.Storage.Mail
        ( parseMail, toQuotedMail, entityToDisplay, findAutoview
        , entityToBytes, toMIMEMessage, takeFileName, bodyToDisplay
@@ -880,16 +882,22 @@ invokeEditor n w =
   Action
     ["invoke external editor"]
     (let updatePart t =
-           modifying
-             (asCompose . cAttachments)
-             (insertOrReplaceAttachment $ createTextPlainMessage t)
+              modifying
+                (asCompose . cAttachments)
+                (\list' -> case L.listSelectedElement list' of
+                    Nothing -> L.listInsert 0 (createTextPlainMessage t) list'
+                    Just _ -> L.listModify (setTextPlainBody t) list')
          errormsg e =
            (ProcessError $
            "Editor exited abnormally ( " <>
            show e <> " ). Press Esc to continue.")
       in stateSuspendAndResume $
          runExceptT invokeEditor' >>=
-         either (\e -> showError (errormsg e) *> switchMode' n w) updatePart)
+         either (\e -> do
+                    showError (errormsg e)
+                    modify clearMailComposition
+                    switchMode' n w
+                ) updatePart)
 
 -- | Suspends Purebred to invoke a command for editing an
 -- attachment. Currently only supports re-editing the body text of an
@@ -1238,19 +1246,12 @@ listJumpToEnd
   => Action v ctx ()
 listJumpToEnd = Action ["list bottom"] (modifying (list @ctx) (L.listMoveTo (-1)))
 
--- | Action used to either start a composition of a new mail or switch
--- the view to the composition editor if we've already been editing a new
--- mail. The use case here is to continue editing an e-mail while
--- still having the ability to browse existing e-mails.
---
-switchComposeEditor :: Action 'Threads 'ListOfThreads ()
-switchComposeEditor =
+-- | Check whether a mail composition is in progress.
+hasActiveCompose :: Action v ctx Bool
+hasActiveCompose =
     Action
-    { _aDescription = ["switch to compose editor"]
-    , _aAction = do
-        l <- use (asCompose . cAttachments)
-        unless (null l) $
-          modifying (asViews . vsFocusedView) (Brick.focusSetCurrent ComposeView)
+    { _aDescription = ["return True if an active mail is composed"]
+    , _aAction = uses (asCompose . cLifecycle) (== Active)
     }
 
 -- | Update the AppState with a 'MIMEMessage'. The instance will have
@@ -1272,6 +1273,8 @@ encapsulateMail =
               newSubj = "[" <> origFrom <> ": " <> origSubj <> "]"
             modifying (asCompose . cAttachments)
               (L.listInsert 1 (encapsulate m) . L.listInsert 0 (createTextPlainMessage mempty))
+            assign (asCompose . cIntent) Forward
+            assign (asCompose . cLifecycle) Active
             modifying (asCompose . cSubject . editEditorL . E.editContentsL)
               (insertMany newSubj . clearZipper)
     }
@@ -1279,50 +1282,70 @@ encapsulateMail =
 -- | Update the 'AppState' with a quoted version of the currently
 -- selected mail in order to reply to it.
 --
-senderReply, groupReply :: Action 'ViewMail 'ScrollingMailView ()
-senderReply =
-  Action
-  ["reply"]
-  (do
-      mail <- use (asMailView . mvMail)
-      mbody <- use (asMailView . mvBody)
-      replyWithMode mail mbody ReplyToSender
-  )
-groupReply =
-  Action
-    ["group-reply"]
-    ( do
-        mail <- use (asMailView . mvMail)
-        mbody <- use (asMailView . mvBody)
-        replyWithMode mail mbody ReplyToGroup
-    )
+senderReply, groupReply :: Action 'ViewMail 'ScrollingMailView Bool
+senderReply = Action ["reply"] (mailReply ReplyToSender)
+groupReply = Action ["group-reply"] (mailReply ReplyToGroup)
 
-attachmentSenderReply, attachmentGroupReply :: Action 'ViewMail 'MailListOfAttachments ()
+mailReply
+  :: ReplyMode
+  -> T.EventM Name AppState Bool
+mailReply mode = do
+  m <- preuse (asThreadsView .  miListOfMails . to L.listSelectedElement . _Just . _2 . _2)
+  case m of
+    Nothing -> showWarning "No mail selected" $> False
+    Just _ -> do
+      messageId <- use (asMailView . mvMailId)
+      case messageId of
+        Nothing -> showWarning "Inconsistent state: no reply messageId, but a mail was selected" $> False
+        Just msgId -> do
+          mail <- use (asMailView . mvMail)
+          mbody <- use (asMailView . mvBody)
+          replyWithMode mail mbody mode msgId
+
+
+attachmentSenderReply, attachmentGroupReply :: Action 'ViewMail 'MailListOfAttachments Bool
 attachmentSenderReply = Action ["reply to sender"] (attachmentReplyWithMode ReplyToSender)
 attachmentGroupReply = Action ["reply to all"] (attachmentReplyWithMode ReplyToGroup)
 
-attachmentReplyWithMode :: ReplyMode -> T.EventM Name AppState ()
-attachmentReplyWithMode mode = do
-        selectedItemHelper (asMailView . mvAttachments) $ \entity ->
-          do
+attachmentReplyWithMode :: ReplyMode -> T.EventM Name AppState Bool
+attachmentReplyWithMode mode =
+      preuse (asThreadsView .  miListOfMails . to L.listSelectedElement . _Just . _2 . _2)
+    >>= maybe
+      (showWarning "No mail selected" $> False)
+      (\_ -> do
+         entity <- preuse (asMailView . mvAttachments . to L.listSelectedElement . _Just . _2)
+         case entity of
+          Nothing -> showWarning "No item selected" $> False
+          Just attachment ->
+            do
             charsets <- use (asConfig . confCharsets)
             textwidth <- use (asConfig . confMailView . mvTextWidth)
             s <- get
-            runExceptT $ entityToDisplay entity textwidth charsets (findAutoview s entity)
+            runExceptT $ entityToDisplay attachment textwidth charsets (findAutoview s attachment)
             >>= either
-              showError
-              ( \mbody -> do
-                  mail <- use (asMailView . mvMail)
-                  replyWithMode mail mbody mode
+              (\err -> showError err $> False)
+              (\mbody -> do
+                  msgId <- use (asMailView . mvMailId)
+                  case msgId of
+                    Nothing -> showWarning "Inconsistent state: no reply messageId, but a mail was selected" $> False
+                    Just msgId' -> do
+                      mail <- use (asMailView . mvMail)
+                      replyWithMode mail mbody mode msgId'
               )
+      )
 
-replyWithMode :: Maybe MIMEMessage -> BodyPresentation -> ReplyMode -> T.EventM Name AppState ()
-replyWithMode mail mbody mode = do
+replyWithMode
+  :: Maybe MIMEMessage
+  -> BodyPresentation
+  -> ReplyMode
+  -> B.ByteString
+  -> T.EventM Name AppState Bool
+replyWithMode mail mbody mode messageId = do
       charsets <- use (asConfig . confCharsets)
       case mail of
         Nothing -> do
           modifying (asViews . vsFocusedView) (Brick.focusSetCurrent Threads)
-          showWarning "No mail selected for replying"
+          showWarning "No mail selected for replying" $> False
         Just m -> do
           mailboxes <- use (asConfig . confComposeView . cvIdentities)
           let
@@ -1338,7 +1361,17 @@ replyWithMode mail mbody mode = do
           setText cFrom (views (headerFrom charsets) AddressText.renderAddresses quoted)
           setText cSubject (views (headerSubject charsets) fold quoted)
           setText cCc (views (headerCC charsets) AddressText.renderAddresses quoted)
+          assign (asCompose . cHeaders) $
+            Headers []
+              & set headerInReplyTo (view headerInReplyTo quoted)
+              & set headerReferences (view headerReferences quoted)
+          assign (asCompose . cLifecycle) Active
           modifying (asCompose . cAttachments) (insertOrReplaceAttachment quoted)
+          modifying (asCompose . cIntent) (const $ Reply mode messageId)
+          pure True
+
+setCompositionActive :: Action v ctx ()
+setCompositionActive = Action ["set mail composition lifecycle to active"] (assign (asCompose . cLifecycle) Active)
 
 -- | Toggles whether we want to show all headers from an e-mail or a
 -- filtered list in the 'AppState'.
@@ -1455,22 +1488,29 @@ handleConfirm = Action ["handle confirmation"] keepOrDiscardDraft
 -- anther recipient.
 --
 composeAsNew :: Action 'ViewMail 'ScrollingMailView Bool
-composeAsNew = Action ["edit mail as new"] $
-  preuse (asThreadsView .  miListOfMails . to L.listSelectedElement . _Just . _2 . _2)
-    >>= maybe
-      (showWarning "No mail selected" $> False)
-      (\mail -> do
-        pmail <- use (asMailView . mvMail)
-        charsets <- use (asConfig . confCharsets)
-        runExceptT (
-          do compose <- liftEither $ newComposeFromMail charsets pmail
-             specialCaseForDraft mail
-             pure compose
-             )
-          >>= \case
-          Left err -> showError err $> False
-          Right c -> assign asCompose c $> True
-      )
+composeAsNew = Action ["edit mail as new"] $ do
+  msgId <- use (asMailView . mvMailId)
+  case msgId of
+    Nothing -> showWarning "No displayed mail ID for editing" $> False
+    Just displayedId -> do
+      mail <- preuse
+        (asThreadsView . miListOfMails . L.listElementsL . traversed . _2
+          . filtered ((== displayedId) . view mailId))
+      case mail of
+        Nothing -> showWarning "Displayed mail is not in the current thread" $> False
+        Just displayedMail -> do
+          pmail <- use (asMailView . mvMail)
+          case pmail of
+            Nothing -> showWarning "No mail displayed for editing" $> False
+            Just _ -> do
+              charsets <- use (asConfig . confCharsets)
+              runExceptT (do
+                compose <- liftEither $ newComposeFromMail charsets pmail
+                specialCaseForDraft displayedMail
+                pure compose)
+                >>= \case
+                  Left err -> showError err $> False
+                  Right c -> assign asCompose c $> True
 
 -- | This is a special case workaround for draft mails used by
 -- 'composeAsNew'. If the mail we're handling is a draft mail, remove
@@ -1708,6 +1748,7 @@ updateStateWithParsedMail = do
          assign (asMailView . mvBody) mbody
          assign (asMailView . mvMatchInfo) NoSearch
          assign (asMailView . mvSearchIndex) 0
+         assign (asMailView . mvMailId) (Just $ view mailId m)
          Brick.invalidateCacheEntry ScrollingMailView
          modifying (asViews . vsFocusedView) (Brick.focusSetCurrent ViewMail)
          assign (asMailView . mvAttachments) (setEntities pmail) )
@@ -1752,13 +1793,11 @@ manageMailTags ops ms = do
 --
 sendMail :: (MonadState AppState m, MonadCatch m, MonadIO m) => m Bool
 sendMail = do
-  server <- use storageServer
-  maildir <- use (asConfig . confNotmuch . nmDatabase)
-  sentTag <- use (asConfig . confNotmuch . nmSentTag)
   charsets <- use (asConfig . confCharsets)
   result <- gets (validateComposeFields . extractRawHeaders)
+  replytype <- preuse (asCompose . cIntent . iReply . _2)
   case result of
-    Left msg -> showUserMessage msg *> pure False
+    Left msg -> showUserMessage msg $> False
     Right hdrs -> do
       let mailbuilder m = m
                 & set (headerFrom charsets) (Single <$> view vhFrom hdrs)
@@ -1766,12 +1805,40 @@ sendMail = do
                 & set (headerCC charsets) (view vhCc hdrs)
                 & set (headerBCC charsets) (view vhBcc hdrs)
       buildMail (view vhSubject hdrs) mailbuilder $ \bs -> do
-        r <- runExceptT ( do
-            trySendAndCatch bs
+        r <- runExceptT (trySendAndCatch bs)
+        case r of
+          Left err -> showError err $> False
+          Right _ -> do
+            archiveSentMail bs
+            tagRepliedMail replytype
+            pure True
+
+tagRepliedMail
+  :: (MonadState AppState m, MonadIO m)
+  => Maybe B.ByteString
+  -> m ()
+tagRepliedMail replytype = do
+  server <- use storageServer
+  repliedTag <- use (asConfig . confNotmuch . nmRepliedTag)
+  case replytype of
+      Nothing -> pure ()
+      Just messageId -> do
+        tagResult <- runExceptT $
+          Purebred.Storage.Client.messageTagModifyById [AddTag repliedTag] messageId server
+          >>= \changes -> recordTagChanges [changes] *> reconcileTags [view _2 changes]
+        either showError pure tagResult
+
+archiveSentMail :: (MonadState AppState m, MonadIO m) => B.Builder -> m ()
+archiveSentMail builder = do
+  server <- use storageServer
+  maildir <- use (asConfig . confNotmuch . nmDatabase)
+  sentTag <- use (asConfig . confNotmuch . nmSentTag)
+  r <- runExceptT(do
             fp <- createSentFilePath maildir
-            tryIO $ LB.writeFile fp (B.toLazyByteString bs)
-            Purebred.Storage.Client.indexFilePath fp [sentTag] server )
-        isRight r <$ either showError pure r
+            tryIO $ LB.writeFile fp (B.toLazyByteString builder)
+            Purebred.Storage.Client.indexFilePath fp [sentTag] server
+            )
+  either showError pure r
 
 extractRawHeaders :: AppState -> RawHeaders
 extractRawHeaders s =
@@ -1788,9 +1855,8 @@ validateComposeFields ::
   Either UserMessage ValidatedHeaders
 validateComposeFields raw = do
   from <- parseField ComposeFrom parseMailboxList (view rhFrom raw)
-  if null from
-    then Left (makeWarning ComposeFrom "From must contain at least one mailbox")
-    else pure ()
+  when (null from) $
+    Left (makeWarning ComposeFrom "From must contain at least one mailbox")
   to' <- parseField ComposeTo parseAddressList (view rhTo raw)
   cc <- parseField ComposeCc parseAddressList (view rhCc raw)
   bcc <- parseField ComposeBcc parseAddressList (view rhBcc raw)
@@ -1821,6 +1887,7 @@ buildMail subject mailbuilder k = do
   charsets <- use (asConfig . confCharsets)
   now <- liftIO getZonedTime
   attachments' <- uses (asCompose . cAttachments . L.listElementsL) toList
+  cHdrs <- use (asCompose . cHeaders)
   mail <- case attachments' of
     [x] -> pure x
     x:xs -> do
@@ -1831,9 +1898,13 @@ buildMail subject mailbuilder k = do
       -- last attachment).  If it does happen, send an empty body.
       pure $ createTextPlainMessage mempty
 
-  let m = mailbuilder mail
+  let referencesHdr = view headerReferences cHdrs
+      replyToHdr = view headerInReplyTo cHdrs
+      m = mailbuilder mail
         & set (headerSubject charsets) (Just subject)
         & set headerDate (Just now)
+        & set headerInReplyTo replyToHdr
+        & set headerReferences referencesHdr
         & sanitizeMail charsets
   -- run pre-send hooks
   hooks <- uses (asConfig . confPlugins) (fmap (getPreSendHook . view preSendHook))
@@ -1866,6 +1937,9 @@ initialCompose mailboxes =
     (statefulEditor $ E.editorText ComposeSubject (Just 1) "")
     (L.list ComposeListOfAttachments mempty 1)
     initialDraftConfirmDialog
+    NewMail
+    Idle
+    (Headers [])
 
 -- | Set the compose state from an existing mail. This is typically
 -- used for re-editing draft mails.
@@ -1911,6 +1985,11 @@ newComposeFromMail charsets m =
         (statefulEditor $ E.editorText ComposeSubject (Just 1) (orEmpty subject))
         (L.list ComposeListOfAttachments (view vector attachments') 1)
         initialDraftConfirmDialog
+        NewMail
+        Active
+        (Headers []
+          & set headerInReplyTo (maybe [] (view headerInReplyTo) m)
+          & set headerReferences (maybe [] (view headerReferences) m))
 
 initialDraftConfirmDialog :: Dialog ConfirmDraft Name
 initialDraftConfirmDialog = dialog
@@ -1989,7 +2068,9 @@ editAttachment n w =
         let updatePart t =
               modifying
                 (asCompose . cAttachments)
-                (insertOrReplaceAttachment $ createTextPlainMessage t)
+                (\list' -> case L.listSelectedElement list' of
+                    Nothing -> L.listInsert 0 (createTextPlainMessage t) list'
+                    Just _ -> L.listModify (setTextPlainBody t) list')
             errormsg e =
               ProcessError $
               "Editor exited abnormally ( " <>
@@ -1998,8 +2079,7 @@ editAttachment n w =
             either (\e -> showError (errormsg e) *> switchMode' n w) updatePart
       _ -> showWarning "Not yet implemented. See #182"
 
--- | If the list is empty, insert the attachment otherwise replace the
--- currently selected item.
+-- | Insert or replace a fully prepared reply
 --
 insertOrReplaceAttachment ::
   MIMEMessage
