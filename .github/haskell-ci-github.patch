@@ -8,11 +8,17 @@ diff --git a/.github/workflows/haskell-ci.yml b/.github/workflows/haskell-ci.yml
 index d7a6b3a..fabcf9a 100644
 --- a/.github/workflows/haskell-ci.yml
 +++ b/.github/workflows/haskell-ci.yml
-@@ -20,3 +20,3 @@ jobs:
+@@ -20,8 +20,8 @@ jobs:
    linux:
 -    name: Haskell-CI - Linux - ${{ matrix.compiler }}
 +    name: Haskell-CI - ${{ matrix.name || 'Linux' }} - ${{ matrix.compiler }}
      runs-on: ubuntu-24.04
+     timeout-minutes:
+       60
+     container:
+-      image: buildpack-deps:jammy
++      image: buildpack-deps:stonking
+     continue-on-error: ${{ matrix.allow-failure }}
 @@ -45,3 +45,11 @@ jobs:
              allow-failure: false
 +          - compiler: ghc-9.10.2
@@ -25,6 +31,11 @@ index d7a6b3a..fabcf9a 100644
 +            cache-suffix: -unused-imports
        fail-fast: false
      steps:
+@@ -54,3 +62,3 @@ jobs:
+         run: |
+           apt-get update
+-          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo5
++          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo6
 @@ -166,3 +174,7 @@ jobs:
            echo "    ghc-options: -Werror=incomplete-patterns -Werror=incomplete-uni-patterns" >> cabal.project
 +          if [ "${{ matrix.unused-imports }}" = "true" ]; then
@@ -33,11 +44,14 @@ index d7a6b3a..fabcf9a 100644
 +          fi
            cat >> cabal.project <<EOF
            EOF
-@@ -181,3 +193,3 @@ jobs:
+@@ -181,5 +193,5 @@ jobs:
          uses: actions/cache/restore@v4
          with:
 -          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
-+          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
++          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
+           path: ~/.cabal/store
+-          restore-keys: ${{ runner.os }}-${{ matrix.compiler }}-
++          restore-keys: ${{ runner.os }}-stonking-${{ matrix.compiler }}-
 @@ -198,2 +210,10 @@ jobs:
 +      - name: install purebred (for UAT)
 +        run: |
@@ -53,4 +67,4 @@ index d7a6b3a..fabcf9a 100644
          uses: actions/cache/save@v4
          with:
 -          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
-+          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
++          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}

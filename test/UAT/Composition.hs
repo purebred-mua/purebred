@@ -44,6 +44,7 @@ module UAT.Composition
   , testSenderAttachmentReply
   , testShowsInvalidCompositionInput
   , testUserCanAbortMailComposition
+  , testEditorPaste
   ) where
 
 import UAT.Common
@@ -64,6 +65,29 @@ import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Process.Typed (byteStringInput, proc, readProcess_, setStdin)
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Test.Tasty.Tmux
+
+
+testEditorPaste :: PurebredTestCase
+testEditorPaste =
+  purebredTmuxSession "bracketed paste in a header editor does not send mail" $
+  \step -> do
+    startApplication
+    composeNewMail step
+    sendKeys "s" (Substring "Compose: Subject")
+    sendKeys "C-u" Unconditional
+
+    step "paste after returning from the external editor"
+    pasteText "pasted\r\n\t\n\ESC\BEL\ETX\NAK\DELy"
+    sendKeys "x" (Substring "pasted    yx") >>= put
+    assertSubstringS "Compose: Subject"
+
+    step "accept the pasted subject with a separately typed Enter"
+    sendKeys "Enter" (Substring "Compose | Part") >>= put
+    assertSubstringS "Subject: pasted    yx"
+    assertSubstringS "text/plain"
+    confdir <- view envConfigDir
+    sent <- liftIO $ doesFileExist (confdir </> "sentMail")
+    liftIO $ assertEqual "paste did not invoke the send command" False sent
 
 
 testAbortsCompositionIfEditorExits :: PurebredTestCase

@@ -57,9 +57,11 @@ import Graphics.Vty (Event (..))
 import Control.Lens (Getter, _Left, assign, preview, to, use, view)
 import Control.Monad.State
 import Data.List (find)
+import Data.Char (isControl)
 import Data.Text.Zipper (currentLine)
 import Data.Text.Zipper.Generic (GenericTextZipper)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Prelude hiding (readFile, unlines)
 
 import Purebred.Parser.Address (parseMailboxList, parseAddressList)
@@ -84,6 +86,7 @@ lookupKeybinding :: Event -> [Keybinding v ctx] -> Maybe (Keybinding v ctx)
 lookupKeybinding e = find (\x -> view kbEvent x == e)
 
 dispatch :: EventHandler v m -> Event -> Brick.EventM Name AppState ()
+dispatch (EventHandler _ fallback) ev@(EvPaste _) = fallback ev
 dispatch (EventHandler l fallback) ev = do
   kbs <- use l
   case lookupKeybinding ev kbs of
@@ -107,7 +110,17 @@ dispatch (EventHandler l fallback) ev = do
 handleEditorVtyEvent
   :: (Eq n, E.DecodeUtf8 t, Eq t, GenericTextZipper t)
   => Graphics.Vty.Event -> Brick.EventM n (E.Editor t n) ()
-handleEditorVtyEvent = E.handleEditorEvent . Brick.VtyEvent
+handleEditorVtyEvent (EvPaste bytes) =
+  case T.decodeUtf8' bytes of
+    Left _ -> pure ()
+    Right text -> E.handleEditorEvent $ Brick.VtyEvent $ EvPaste (T.encodeUtf8 (cleanPaste text))
+handleEditorVtyEvent ev = E.handleEditorEvent (Brick.VtyEvent ev)
+
+cleanPaste :: T.Text -> T.Text
+cleanPaste =
+    T.filter (not . isControl)
+    . T.map (\c -> if c `elem` ['\r', '\n', '\t'] then ' ' else c)
+    . T.replace (T.pack "\r\n") (T.pack "\n")
 
 
 -- | Simple wrapper around the validation function to not repeating
