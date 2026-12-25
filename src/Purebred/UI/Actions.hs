@@ -1445,7 +1445,7 @@ createAttachments = Action ["adds selected files as attachments"] $ do
 
 -- | Action to deal with a choice from the confirmation dialog.
 --
-handleConfirm :: Action 'ComposeView 'ConfirmDialog ()
+handleConfirm :: Action 'ComposeView 'ConfirmDialog Bool
 handleConfirm = Action ["handle confirmation"] keepOrDiscardDraft
 
 -- | Edit an e-mail as a new mail. This is typically used by saving a
@@ -2023,15 +2023,20 @@ manageThreadTags ::
 manageThreadTags ops ts = do
   applyThreadTagOpsWithUndo ops ts >>= either showError pure
 
-keepOrDiscardDraft :: (MonadIO m, MonadState AppState m) => m ()
+keepOrDiscardDraft :: (MonadIO m, MonadState AppState m) => m Bool
 keepOrDiscardDraft = do
   r <- use (asCompose . cKeepDraft . to dialogSelection)
   case fmap snd r of
     Just Keep -> keepDraft
-    _ -> showInfo "Draft discarded"
-  modify clearMailComposition
+      >>= \case
+      Left err -> showError err *> pure False
+      Right _ -> showInfo "Draft saved" *> modify clearMailComposition *> pure True
+    _anyOtherFailures -> do
+      showInfo "Draft discarded"
+      modify clearMailComposition
+      pure True
 
-keepDraft :: (MonadState AppState m, MonadIO m) => m ()
+keepDraft :: (MonadState AppState m, MonadIO m) => m (Either Error ())
 keepDraft = do
   charsets <- use (asConfig . confCharsets)
   s <- get
@@ -2065,8 +2070,6 @@ keepDraft = do
         fp <- createDraftFilePath maildir
         tryIO $ LB.writeFile fp (B.toLazyByteString bs)
         Purebred.Storage.Client.indexFilePath fp [draftTag] server )
-        >>= either showError (
-        const $ showInfo "Draft saved")
 
 -- | Clear substring-search dialog and reset search result
 --

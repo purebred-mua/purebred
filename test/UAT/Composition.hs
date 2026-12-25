@@ -30,6 +30,7 @@ module UAT.Composition
   , testFromAddressIsProperlyReset
   , testGroupReply
   , testKeepDraftMail
+  , testKeepDraftPreservesCompositionOnFailure
   , testKeepDraftPreservesInvalidAddresses
   , testKeepDraftPreservesUnicodeAddresses
   , testRejectsInvalidCompositionInputOnEnter
@@ -61,7 +62,8 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Lens (view)
 import Data.MIME
   ( defaultCharsets, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory
+  ( doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameDirectory )
 import System.Process.Typed (byteStringInput, proc, readProcess_, setStdin)
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Test.Tasty.Tmux
@@ -388,6 +390,50 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     contents <- liftIO $ B.readFile fpath
     let decoded = chr . fromEnum <$> B.unpack contents
     assertSubstr "This is a test body" decoded
+
+
+testKeepDraftPreservesCompositionOnFailure :: PurebredTestCase
+testKeepDraftPreservesCompositionOnFailure =
+  purebredTmuxSession "failed draft save preserves composition for retry" $ \step -> do
+    startApplication
+    composeNewMail step
+    maildir <- view envMaildir
+    let drafts = maildir </> "Drafts" </> "new"
+        heldDrafts = maildir </> "Drafts" </> "held-new"
+
+    step "block draft saving with a file in place of the draft directory"
+    liftIO $ do
+      renameDirectory drafts heldDrafts
+      B.writeFile drafts "not a directory"
+
+    step "attempt to keep the draft"
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Drafts/new") >>= put
+    assertSubstringS "From: \"Joe Bloggs\" <joe@foo.test>"
+    assertSubstringS "To: user@to.test"
+    assertSubstringS "Subject: Draft mail subject"
+    assertSubstringS "text/plain"
+
+    step "restore the draft directory and retry saving"
+    liftIO $ do
+      removeFile drafts
+      renameDirectory heldDrafts drafts
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    assertFileAmountInMaildir drafts 1
+    files <- liftIO $ listDirectory drafts
+    case files of
+      [file] -> do
+        let path = drafts </> file
+        assertMailSuccessfullyParsed path
+        contents <- liftIO $ B.readFile path
+        mapM_ (\expected -> assertSubstr expected (B.unpack contents))
+          [ "From: \"Joe Bloggs\" <joe@foo.test>"
+          , "To: user@to.test"
+          , "Subject: Draft mail subject"
+          , "This is a test body"
+          ]
+      _ -> liftIO $ assertFailure "expected exactly one saved draft"
 
 
 testKeepDraftPreservesInvalidAddresses :: PurebredTestCase
