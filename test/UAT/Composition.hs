@@ -26,6 +26,7 @@ module UAT.Composition
   , testCursorPositionedEndOnReply
   , testDiscardsMail
   , testEditAsNewDecodesNonASCIIHeaders
+  , testEditAsNewDecodingFailureStaysInMailView
   , testEditingMailHeaders
   , testFromAddressIsProperlyReset
   , testGroupReply
@@ -64,7 +65,8 @@ import Data.MIME
   ( defaultCharsets, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
 import System.Directory
   ( doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameDirectory )
-import System.Process.Typed (byteStringInput, proc, readProcess_, setStdin)
+import System.Process.Typed
+  ( byteStringInput, proc, readProcess_, readProcessStdout_, setStdin )
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Test.Tasty.Tmux
 
@@ -1006,6 +1008,62 @@ testEditAsNewDecodesNonASCIIHeaders =
           (Text.stripEnd <$> view (headerSubject defaultCharsets) actual)
       (Left err, _) -> assertFailure $ "original message: " <> err
       (_, Left err) -> assertFailure $ "sent message: " <> err
+
+
+testEditAsNewDecodingFailureStaysInMailView :: PurebredTestCase
+testEditAsNewDecodingFailureStaysInMailView =
+  purebredTmuxSession "failed edit as new stays in mail view" $ \step -> do
+    let body = "Original draft body survives failed attachment decoding"
+        original = B.intercalate "\r\n"
+          [ "From: sender@example.test"
+          , "To: recipient@example.test"
+          , "Subject: Draft with malformed attachment"
+          , "Message-ID: <edit-as-new-error@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: multipart/mixed; boundary=edit-as-new-error"
+          , ""
+          , "--edit-as-new-error"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          , "--edit-as-new-error"
+          , "Content-Type: application/octet-stream"
+          , "Content-Disposition: attachment; filename=broken.bin"
+          , "Content-Transfer-Encoding: base64"
+          , ""
+          , "%%%not-base64%%%"
+          , "--edit-as-new-error--"
+          , ""
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    step "insert a draft with a readable body and malformed attachment"
+    _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+      proc "notmuch"
+        [ "--config=" <> notmuchcfg, "insert", "--folder", "Drafts"
+        , "--create-folder", "+draft"
+        ]
+    startApplication
+    findMail step "id:edit-as-new-error@example.test"
+    sendKeys "Enter" (Substring body)
+    let readDraft = liftIO $ readProcessStdout_ $ proc "notmuch"
+          [ "--config=" <> notmuchcfg, "show", "--format=raw"
+          , "id:edit-as-new-error@example.test"
+          ]
+    savedDraft <- readDraft
+
+    step "failed reconstruction reports an error without entering composition"
+    sendKeys "e" (Substring "Decoding error:") >>= put
+    assertSubstringS body
+    assertConditionS (Not (Substring "Compose | Part"))
+
+    step "the original draft remains indexed and readable unchanged"
+    contents <- readDraft
+    liftIO $ assertEqual "original draft contents" savedDraft contents
+
+    step "mail view bindings still open the original attachments"
+    sendKeys "v" (Substring "broken.bin")
+    sendKeys "q" (Substring body)
+    sendKeys "Escape" (Substring "1 of 1")
 
 
 testGroupReply :: PurebredTestCase

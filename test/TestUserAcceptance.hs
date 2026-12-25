@@ -50,6 +50,7 @@ import UAT.Composition
   , testKeepDraftPreservesUnicodeAddresses
   , testEditingMailHeaders
   , testEditAsNewDecodesNonASCIIHeaders
+  , testEditAsNewDecodingFailureStaysInMailView
   , testRepliesToMailSuccessfully
   , testFromAddressIsProperlyReset
   , testUserCanAbortMailComposition
@@ -178,6 +179,7 @@ main = do
       , testPipeEntitiesSuccessfully
       , testEditingMailHeaders
       , testEditAsNewDecodesNonASCIIHeaders
+      , testEditAsNewDecodingFailureStaysInMailView
       , testShowsInvalidCompositionInput
       , testRejectsInvalidGatheredInputOnEnter
       , testShowsInvalidTaggingInput

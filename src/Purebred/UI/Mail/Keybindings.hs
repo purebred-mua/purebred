@@ -92,7 +92,7 @@ displayMailKeybindings =
     , Keybinding (V.EvKey (V.KChar 'v') [])
         (switchView @'ViewMail @'MailListOfAttachments)
     , Keybinding (V.EvKey (V.KChar 'e') [])
-        (composeAsNew *> switchView @'ComposeView @'ComposeListOfAttachments)
+        (ifte composeAsNew (noop *> switchView @'ComposeView @'ComposeListOfAttachments) noop)
     , Keybinding (V.EvKey (V.KChar '/') [])
         (switchView @'ViewMail @'ScrollingMailViewFindWordEditor)
     , Keybinding (V.EvKey (V.KChar 'n') [])

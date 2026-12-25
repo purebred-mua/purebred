@@ -186,14 +186,16 @@ toQuotedMail charsets settings mbody msg =
 -- | Convert an entity into a MIMEMessage used, for example, when
 -- re-composing a draft mail.
 --
-toMIMEMessage :: CharsetLookup -> WireEntity -> MIMEMessage
-toMIMEMessage charsets m@(Message _ bs) =
-  let ct = view (headers . contentType) m
-      fp = preview (headers . contentDisposition . folded . filename charsets . to T.unpack) m
-      cdType = preview (headers . contentDisposition . folded . dispositionType) m
+toMIMEMessage
+  :: MonadError Error m
+  => CharsetLookup -> WireEntity -> m MIMEMessage
+toMIMEMessage charsets msg =
+  let ct = view (headers . contentType) msg
+      fp = preview (headers . contentDisposition . folded . filename charsets . to T.unpack) msg
+      cdType = preview (headers . contentDisposition . folded . dispositionType) msg
   in case cdType of
-    (Just Inline) -> createTextPlainMessage (entityToText charsets m)
-    _ -> createAttachment ct fp bs
+    (Just Inline) -> pure $ createTextPlainMessage (entityToText charsets msg)
+    _anyOtherFailure -> createAttachment ct fp <$> entityToBytes msg
 
 -- | Version of takeFileName handling 'Text' values
 --
