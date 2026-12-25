@@ -45,6 +45,7 @@ import UAT.Composition
   , testRejectsInvalidGatheredInputOnEnter
   , testDiscardsMail
   , testKeepDraftMail
+  , testKeepDraftPreservesCompositionOnFailure
   , testKeepDraftPreservesInvalidAddresses
   , testKeepDraftPreservesUnicodeAddresses
   , testEditingMailHeaders
@@ -168,6 +169,7 @@ main = do
       , testRejectsInvalidGatheredInputOnEnter
       , testShowsInvalidTaggingInput
       , testKeepDraftMail
+      , testKeepDraftPreservesCompositionOnFailure
       , testKeepDraftPreservesInvalidAddresses
       , testKeepDraftPreservesUnicodeAddresses
       , testDiscardsMail

@@ -91,7 +91,7 @@ confirmKeybindings :: [Keybinding 'ComposeView 'ConfirmDialog]
 confirmKeybindings =
   [ Keybinding
       (V.EvKey V.KEnter [])
-      (handleConfirm !*> reloadList)
+      (ifte handleConfirm (noop !*> reloadList) (abort *> switchView @'ComposeView @'ComposeListOfAttachments))
   , Keybinding
       (V.EvKey (V.KChar 'q') [])
       (abort *> switchView @'ComposeView @'ComposeListOfAttachments)
