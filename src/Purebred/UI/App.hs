@@ -298,6 +298,7 @@ initialState conf chan server sink widgets = do
             0
     mv = MailView
            Nothing
+           Nothing
            emptyBodyPresentation
            Filtered
            (L.list MailListOfAttachments mempty 1)

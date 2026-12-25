@@ -52,6 +52,10 @@ import UAT.Composition
   , testEditAsNewDecodesNonASCIIHeaders
   , testEditAsNewDecodingFailureStaysInMailView
   , testRepliesToMailSuccessfully
+  , testReplyPreservesThreadingHeaders
+  , testReplyPreservesThreadingHeadersWithAttachment
+  , testReplyMarksOriginalRepliedAfterSend
+  , testReplyTagPreservesChangesAndSupportsUndoRedo
   , testFromAddressIsProperlyReset
   , testUserCanAbortMailComposition
   , testSendMail
@@ -170,6 +174,10 @@ main = do
       , testFileBrowserInvalidPath
       , testFromAddressIsProperlyReset
       , testRepliesToMailSuccessfully
+      , testReplyPreservesThreadingHeaders
+      , testReplyPreservesThreadingHeadersWithAttachment
+      , testReplyMarksOriginalRepliedAfterSend
+      , testReplyTagPreservesChangesAndSupportsUndoRedo
       , testUserCanMoveBetweenThreads
       , testShowsMailEntities
       , testOpenCommandDoesNotKillPurebred

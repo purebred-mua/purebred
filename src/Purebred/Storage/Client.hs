@@ -29,6 +29,7 @@ module Purebred.Storage.Client
 
     -- ** Messages
   , messageTagModify
+  , messageTagModifyById
   , messageTagRestore
   , mailFilepath
   , indexFilePath
@@ -48,6 +49,7 @@ import Control.Monad (unless, void, when)
 import Control.Monad.Except
   (ExceptT, MonadError, catchError, liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
+import qualified Data.ByteString as B
 import Data.Foldable (toList, traverse_)
 import Data.Word (Word8)
 import Data.Function (on)
@@ -185,6 +187,22 @@ messageTagModify ops msgs = runMutatingCommand $ \db ->
         Notmuch.messageSetTags (view tags m') msg
           `finally` Notmuch.messageClose msg
     pure m'
+
+messageTagModifyById ::
+  Call2 [TagOp] B.ByteString (MailTagSnapshot, MailTagSnapshot)
+messageTagModifyById ops messageId = runMutatingCommand $ \db -> do
+  bracket
+    (getMessage db messageId)
+    (liftIO . Notmuch.messageClose)
+    (\msg -> do
+        before <-MailTagSnapshot
+            <$> Notmuch.messageId msg
+            <*> Notmuch.threadId msg
+            <*> Notmuch.tags msg
+        let new = tagItem ops before
+        liftIO $ Notmuch.messageSetTags (view tags new) msg
+        pure (before, new)
+        )
 
 -- | Restore saved tags without comparing against the snapshot itself.
 messageTagRestore :: (Traversable t) => Call (t MailTagSnapshot) (t MailTagSnapshot)

@@ -77,22 +77,28 @@ displayMailKeybindings =
     , Keybinding (V.EvKey (V.KChar '?') []) (switchView @'Help @'ScrollingHelpView)
     , Keybinding (V.EvKey (V.KFun 1) []) showAbout
     , Keybinding (V.EvKey (V.KChar 'r') []) (
-        senderReply
-        `focus` (
-            invokeEditor ViewMail ScrollingMailView
-            :: Action 'ComposeView 'ComposeListOfAttachments ()
-            )
+        ifte hasActiveCompose
+        noop
+        (ifte senderReply
+            (noop `focus` (
+                invokeEditor ViewMail ScrollingMailView
+                :: Action 'ComposeView 'ComposeListOfAttachments ()
+                ))
+            noop)
         )
     , Keybinding (V.EvKey (V.KChar 'g') []) (
-        groupReply
-        `focus` (
+        ifte hasActiveCompose noop
+        (ifte groupReply
+          (noop `focus` (
             invokeEditor ViewMail ScrollingMailView :: Action 'ComposeView 'ComposeListOfAttachments ()
-            )
+            ))
+          noop)
         )
     , Keybinding (V.EvKey (V.KChar 'v') [])
         (switchView @'ViewMail @'MailListOfAttachments)
     , Keybinding (V.EvKey (V.KChar 'e') [])
-        (ifte composeAsNew (noop *> switchView @'ComposeView @'ComposeListOfAttachments) noop)
+        (ifte hasActiveCompose noop (
+           ifte composeAsNew (noop *> switchView @'ComposeView @'ComposeListOfAttachments) noop))
     , Keybinding (V.EvKey (V.KChar '/') [])
         (switchView @'ViewMail @'ScrollingMailViewFindWordEditor)
     , Keybinding (V.EvKey (V.KChar 'n') [])
@@ -100,7 +106,10 @@ displayMailKeybindings =
     , Keybinding (V.EvKey (V.KChar 'N') [])
         scrollPreviousMatch
     , Keybinding (V.EvKey (V.KChar 'f') [])
-        (encapsulateMail *> switchView @'ViewMail @'ComposeTo)
+        (
+          ifte hasActiveCompose
+          noop
+          (encapsulateMail *> ifte hasActiveCompose (switchView @'ViewMail @'ComposeTo) noop))
     , Keybinding (V.EvKey V.KEnter [])
         removeHighlights
     ]
@@ -121,17 +130,20 @@ mailAttachmentsKeybindings =
     [ Keybinding (V.EvKey (V.KChar 'j') []) listDown
     , Keybinding (V.EvKey (V.KChar 'k') []) listUp
     , Keybinding (V.EvKey (V.KChar 'r') []) (
-       attachmentSenderReply
-        `focus` (
-            invokeEditor ViewMail ScrollingMailView
-            :: Action 'ComposeView 'ComposeListOfAttachments ()
-            )
+        ifte hasActiveCompose
+          noop
+          (ifte attachmentSenderReply
+           (noop `focus` (invokeEditor ViewMail ScrollingMailView :: Action 'ComposeView 'ComposeListOfAttachments ()))
+           noop
+          )
         )
     , Keybinding (V.EvKey (V.KChar 'g') []) (
-       attachmentGroupReply
-        `focus` (
-            invokeEditor ViewMail ScrollingMailView :: Action 'ComposeView 'ComposeListOfAttachments ()
-            )
+       ifte hasActiveCompose
+         noop
+         (ifte attachmentGroupReply
+           (noop `focus` (invokeEditor ViewMail ScrollingMailView :: Action 'ComposeView 'ComposeListOfAttachments ()))
+           noop
+         )
         )
     , Keybinding (V.EvKey (V.KChar 'q') []) (abort *> switchView @'ViewMail @'ScrollingMailView)
     , Keybinding (V.EvKey V.KEnter []) openAttachment
