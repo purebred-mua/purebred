@@ -27,6 +27,7 @@ module UAT.Common
   , envNotmuchConfig
   , envSessionName
   , startApplication
+  , pasteText
   , mkTempDir
   , setUpPurebredConfig
   , precompileConfig
@@ -57,7 +58,7 @@ import System.FilePath.Posix
   )
 import System.Environment (lookupEnv, getEnvironment)
 import System.Process.Typed
-  (proc, readProcess_, runProcess_, setEnv)
+  (proc, readProcess_, readProcessStdout_, runProcess_, setEnv)
 import System.Directory
   ( copyFile, getCurrentDirectory, removeDirectoryRecursive
   , listDirectory
@@ -69,7 +70,7 @@ import Control.Monad.State (MonadState)
 import Control.Monad.Reader (MonadIO, MonadReader, runReaderT)
 
 import Test.Tasty (TestName)
-import Test.Tasty.HUnit (assertBool, assertFailure)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Test.Tasty.Tmux
 import Data.MIME
   ( MIMEMessage, message, mime, parse
@@ -224,6 +225,15 @@ startApplication = do
   -- gracefully shut the application down
   tmuxSendKeys LiteralKeys ("sh test" </> "UAT" </> "startApplication.sh\r")
   void $ waitForCondition (Regex "Thread 1 of [0-9]+") defaultRetries defaultBackoff
+
+-- | Send exact paste contents without tmux's paste-buffer control-byte escaping.
+pasteText :: (MonadReader Env m, MonadIO m) => String -> m ()
+pasteText text = do
+  session <- view envSessionName
+  enabled <- liftIO $ readProcessStdout_ $ proc "tmux"
+    ["display-message", "-p", "-t", session, "#{bracket_paste_flag}"]
+  liftIO $ assertEqual "application enabled bracketed paste" "1\n" enabled
+  tmuxSendKeys LiteralKeys ("\ESC[200~" <> text <> "\ESC[201~")
 
 gracefullyExitApplication :: (MonadReader Env m, MonadIO m) => m ()
 gracefullyExitApplication = do

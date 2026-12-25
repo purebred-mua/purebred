@@ -200,8 +200,9 @@ import qualified Brick.Haskeline as HB
 -- re-exports for configuration
 import Graphics.Vty.Attributes
 import Graphics.Vty.Input.Events (Event(..), Key(..), Modifier(..))
+import Graphics.Vty.CrossPlatform (mkVty)
 import Brick.BChan (newBChan)
-import Brick.Main (customMainWithDefaultVty)
+import Brick.Main (customMainWithVty)
 import Brick.Util (on, fg, bg)
 import Brick.AttrMap (AttrName, applyAttrMappings, attrName)
 import Control.Lens ((&), _head, ifoldMap, ix, over, preview, set, toListOf, view, views)
@@ -329,7 +330,12 @@ launch ghcOpts inCfg = do
     let widgets = HaskelineWidgets searchWidget openCommandWidget
     liftIO $ do
       s <- initialState cfg' bchan server sink widgets
-      (_, vty) <- customMainWithDefaultVty (Just bchan) (theApp s) s
+      let buildVty = do
+            v <- mkVty Vty.defaultConfig
+            Vty.setMode (Vty.outputIface v) Vty.BracketedPaste True
+            pure v
+      initialVty <- buildVty
+      (_, vty) <- customMainWithVty initialVty buildVty (Just bchan) (theApp s) s
       Vty.shutdown vty
 
 -- | Main program entry point.  Apply to a list of plugins (use

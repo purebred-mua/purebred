@@ -71,6 +71,13 @@ GHC. Update its `HCNUMVER` check when raising that minimum (for example,
 GHC 9.6.7 is `90607`). Keep the haskell-ci pin in `flake.nix` in sync
 when upgrading the generator.
 
+The patch also selects `buildpack-deps:stonking` (Ubuntu 26.10) for
+Haskell CI. The paste UATs require tmux 3.7 or newer for
+`bracket_paste_flag`; Ubuntu 26.04's tmux 3.6a is insufficient.
+When changing the image, update its terminfo package and cache keys
+in the patch as well. Ubuntu 26.10 is an interim release and will
+need another image upgrade before its support ends.
+
 ## How to profile
 
 Profiling Purebred is perhaps not as obvious as profiling other

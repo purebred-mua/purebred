@@ -122,6 +122,12 @@ tests = testGroup "Haskeline editor"
         keys w (map (key . V.KChar) " suffix")
         HB.submitLine w
         nextSubmission events >>= (@?= "second suffix")
+  , testCase "pasted text after a zero-width joiner survives submission" $
+      withWidget 64 $ \w events -> do
+        HB.clearLine w
+        HB.queueEvent (V.EvPaste "before\226\128\141after") w
+        HB.submitLine w
+        nextSubmission events >>= (@?= "beforeafter")
   , testCase "acceptance commits before queued cancellation" $
       withWidget 1 $ \w events -> do
         keys w (map (key . V.KChar) " accepted")

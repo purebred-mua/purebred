@@ -121,6 +121,9 @@ import Brick hiding (Widget, render)
 import qualified Brick as B
 import qualified Brick.BChan as BC
 import Data.Foldable (for_)
+import Data.Char (isPrint)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import qualified Control.Monad.Reader as MTL
 import Control.Concurrent
 import qualified Control.Concurrent.STM as STM
@@ -133,7 +136,7 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Reader (ReaderT, runReaderT)
 import Control.Monad.Catch (MonadMask, MonadCatch, MonadThrow, try)
 import Control.Monad.Trans.Class (MonadTrans(..))
-import System.Console.Haskeline (runInputTBehavior, getInputLineWithInitial, Settings)
+import System.Console.Haskeline (runInputTBehaviorWithPrefs, defaultPrefs, getInputLineWithInitial, Settings)
 import System.Console.Haskeline.Internal (
   Event(..), Key (..), BaseKey(KeyChar), Term(..), TermOps(..), hasShift,
   simpleKey, Layout(..), BaseKey(..), RunTerm(..),
@@ -403,6 +406,12 @@ queueEvent :: V.Event -> Widget n e -> IO ()
 queueEvent (V.EvKey k ms) w =
   for_ (mkKeyEventMaybe k ms) $
     STM.atomically . STM.writeTChan (fromBrickChan (runtime w))
+queueEvent (V.EvPaste b) w =
+  case T.decodeUtf8' b of
+    Left _ -> pure ()
+    Right decoded -> let sanitized = T.unpack . cleanPaste
+                         keys = simpleKey . KeyChar <$> sanitized decoded
+                     in STM.atomically $ STM.writeTChan (fromBrickChan (runtime w)) $ KeyInput keys
 queueEvent _ _ = pure ()
 
 useBrick :: Runtime n e -> Behavior
@@ -526,9 +535,13 @@ layoutLine width (pre, suff) =
       visibleLine = graphemesToString $ clipRight width (visiblePre ++ suff)
   in (visibleLine, cursorCol)
 
+-- Note: using runInputTBehaviorWithPrefs disables reading the users
+-- .haskeline preferences. That's currently a concious decision as
+-- otherwise pasted text could cause pain in combination with key
+-- mapping in the file.
 runWidget :: Widget n e -> Settings IO -> IO ()
 runWidget w settings =
-  runInputTBehavior (useBrick (runtime w)) settings
+  runInputTBehaviorWithPrefs (useBrick (runtime w)) defaultPrefs settings
     (loop (BufferGeneration 0) (SubmissionEpoch 0) (contents w))
   where
     loop generation epoch seed = do
@@ -587,3 +600,14 @@ controlLine c command = do
   generation <- succ <$> STM.readTVar (requestedGeneration c)
   STM.writeTVar (requestedGeneration c) generation
   STM.writeTChan (fromBrickChan c) (ErrorEvent (toException (command generation)))
+
+-- | Sanitise the pasted text coming from the clip board
+-- Normalize line breaks and tabs to spaces, then retain only printable
+-- characters. This removes Unicode joiners to prevent Haskeline from
+-- discarding the rest of a key batch. Preserving joiners would require
+-- literal insertion rather than key events.
+cleanPaste :: T.Text -> T.Text
+cleanPaste =
+    T.filter isPrint
+    . T.map (\c -> if c `elem` ['\r', '\n', '\t'] then ' ' else c)
+    . T.replace (T.pack "\r\n") (T.pack "\n")

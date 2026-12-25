@@ -59,6 +59,7 @@ import UAT.Composition
   , testReplyRendersNonASCIIHeadersCorrectly
   , testGroupReply
   , testSenderAttachmentReply
+  , testEditorPaste
   )
 import UAT.Configuration
   ( testConfig
@@ -94,6 +95,8 @@ import UAT.Search
   ( testCancelPendingSearch
   , testReplacePendingSearch
   , testSearchRelated
+  , testHaskelinePaste
+  , testThreadListPaste
   )
 import UAT.Tags
   ( testAbortedEditsResetState
@@ -198,6 +201,9 @@ main = do
       , testSearchRelated
       , testCancelPendingSearch
       , testReplacePendingSearch
+      , testHaskelinePaste
+      , testThreadListPaste
+      , testEditorPaste
       , testReplyRendersNonASCIIHeadersCorrectly
       , testGroupReply
       , testSenderAttachmentReply

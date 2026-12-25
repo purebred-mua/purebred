@@ -23,7 +23,7 @@ jobs:
     timeout-minutes:
       60
     container:
-      image: buildpack-deps:jammy
+      image: buildpack-deps:stonking
     continue-on-error: ${{ matrix.allow-failure }}
     strategy:
       matrix:
@@ -56,7 +56,7 @@ jobs:
       - name: apt-get install
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo5
+          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo6
           apt-get install -y elinks less libnotmuch-dev libtalloc-dev notmuch tmux vim
       - name: Install GHCup
         run: |
@@ -188,9 +188,9 @@ jobs:
       - name: restore cache
         uses: actions/cache/restore@v4
         with:
-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
+          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
           path: ~/.cabal/store
-          restore-keys: ${{ runner.os }}-${{ matrix.compiler }}-
+          restore-keys: ${{ runner.os }}-stonking-${{ matrix.compiler }}-
       - name: install dependencies
         run: |
           $CABAL v2-build $ARG_COMPILER --disable-tests --disable-benchmarks --dependencies-only -j2 all
@@ -227,5 +227,5 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
+          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
           path: ~/.cabal/store

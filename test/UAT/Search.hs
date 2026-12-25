@@ -25,6 +25,8 @@ module UAT.Search
   ( testCancelPendingSearch
   , testReplacePendingSearch
   , testSearchRelated
+  , testHaskelinePaste
+  , testThreadListPaste
   ) where
 
 import UAT.Common
@@ -36,6 +38,42 @@ import Control.Monad.Reader (ask)
 
 import Control.Lens (view)
 import Test.Tasty.Tmux
+
+
+testThreadListPaste :: PurebredTestCase
+testThreadListPaste =
+  purebredTmuxSession "bracketed paste in the thread list does not execute commands" $
+  \step -> do
+    startApplication
+
+    step "paste the compose binding while the thread list is focused"
+    pasteText "m"
+
+    step "a separately typed key still opens search rather than composition"
+    sendKeys ":" (Substring "Search mail") >>= put
+    assertSubstringS "1 of 5"
+    assertConditionS (Not (Substring "Compose:"))
+
+
+testHaskelinePaste :: PurebredTestCase
+testHaskelinePaste =
+  purebredTmuxSession "bracketed paste in Haskeline stays in the query editor" $
+  \step -> do
+    startApplication
+    sendKeys ":" (Substring "Search mail")
+    sendKeys "C-u" Unconditional
+    sendKeys "frase@" (Substring "frase@")
+
+    step "paste line breaks and controls without submitting or cancelling"
+    pasteText "host.example\r\n\t\n\ESC\BEL\ETX\NAK\DEL"
+    sendKeys "x" (Substring "frase@host.example    x") >>= put
+    assertSubstringS "Search mail"
+    assertSubstringS "1 of 5"
+
+    step "submit the sanitized query with a separately typed Enter"
+    sendKeys "BSpace" (Substring "frase@host.example")
+    sendKeys "Enter" (Substring "1 of 2") >>= put
+    assertConditionS (Not (Substring "Search mail"))
 
 
 setUpPendingSearchConfig :: FilePath -> IO ()

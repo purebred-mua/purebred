@@ -23,6 +23,18 @@ email. It uses the notmuch database for finding and managing email.
 
 == UI
 
+=== Line editing preferences
+
+The thread search query and attachment "Open with" editors use Haskeline
+with its default Emacs-style editing bindings. Purebred does not read
+`~/.haskeline`, so custom key bindings, Vi mode, and other preferences
+from that file do not apply. This avoids interpreting pasted text as
+commands through user-defined key mappings.
+
+Completion remains available, and history settings are controlled by
+Purebred's `confHaskeline` configuration. This restriction does not affect
+the external editor used to compose message bodies.
+
 === How do I change labels?
 
 Labels a.k.a. tags on mails and threads are changed by using a special syntax.

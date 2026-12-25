@@ -143,6 +143,7 @@ library
                      , brick >= 2.9 && < 2.11
                      , text-zipper
                      , vty >= 6
+                     , vty-crossplatform
                      , vector >= 0.12.0.0
                      , notmuch >= 0.3.3 && < 0.4
                      , text
