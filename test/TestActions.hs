@@ -23,16 +23,27 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Brick.BChan (BChan, newBChan, readBChan, writeBChan)
 import qualified Brick.Widgets.Edit as E
-import Control.Lens (at, set, to, view)
+import qualified Brick.Widgets.List as L
+import Control.Lens (at, set, to, toListOf, view)
 import Control.Monad (forM_)
+import Control.Monad.Except (runExcept)
 import Control.Concurrent (killThread)
+import Data.Bifunctor (first)
+import qualified Data.ByteString.Char8 as B
+import qualified Data.ByteString.Builder as Builder
+import qualified Data.ByteString.Lazy as LB
 import System.Timeout (timeout)
 import qualified Data.Vector as Vector
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
-import Data.MIME (createTextPlainMessage, defaultCharsets, headers)
+import Data.MIME
+  ( buildMessage, createTextPlainMessage, defaultCharsets, entities, headers
+  , message, mime, parse
+  )
 
 import Purebred.Types
+import Purebred.Types.Error (Error(..))
+import Purebred.Storage.Mail (entityToBytes)
 import Purebred.UI.Actions (listLengthNotifier, newComposeFromMail)
 import Purebred.UI.Views (swapWidget)
 import Purebred.UI.Widgets (editEditorL)
@@ -49,6 +60,7 @@ tests = testGroup "action tests"
         (all (`notElem` authors) aboutContributors)
       aboutContributors @?= filter (`notElem` authors) releaseContributors
   , testDraftAddressLoading
+  , testDraftAttachmentDecoding
   , testCase "list length notifier coalesces while channel is full" $ do
       chan <- newBChan 1
       let generation = nextGeneration firstGeneration
@@ -77,39 +89,70 @@ tests = testGroup "action tests"
         Just _ -> assertFailure "cancelled notifier sent an event"
   ]
 
+testDraftAttachmentDecoding :: TestTree
+testDraftAttachmentDecoding = testGroup "draft attachment decoding"
+  [ testCase "base64 round-trip preserves binary bytes" $
+      recompose "base64" "SGVsbG8A/w==" @?= Right ["Hello\NUL\255"]
+  , testCase "quoted-printable round-trip preserves binary bytes" $
+      recompose "quoted-printable" "Hello=00=FF=3D" @?= Right ["Hello\NUL\255="]
+  , testCase "malformed base64 prevents composition reconstruction" $
+      case parse (message mime) (attachmentMessage "base64" "%%%not-base64%%%") of
+        Left err -> assertFailure $ "invalid MIME fixture: " <> err
+        Right mail -> case newComposeFromMail defaultCharsets (Just mail) of
+          Left (ParseError _) -> pure ()
+          Left err -> assertFailure $ "expected a decoding error, got: " <> show err
+          Right _ -> assertFailure "malformed attachment was accepted"
+  ]
+  where
+    attachmentMessage encoding encoded = B.concat
+      [ "Content-Type: application/octet-stream\r\n"
+      , "Content-Disposition: attachment; filename=test.bin\r\n"
+      , "Content-Transfer-Encoding: ", encoding, "\r\n\r\n", encoded
+      ]
+    recompose encoding encoded = do
+      original <- first ParseError $
+        parse (message mime) (attachmentMessage encoding encoded)
+      compose <- newComposeFromMail defaultCharsets (Just original)
+      concat <$> traverse decodeRebuilt
+        (Vector.toList $ view (cAttachments . L.listElementsL) compose)
+    decodeRebuilt attachment = do
+      let wire = LB.toStrict $ Builder.toLazyByteString $ buildMessage attachment
+      rebuilt <- first ParseError $ parse (message mime) wire
+      traverse (runExcept . entityToBytes) (toListOf entities rebuilt)
+
 testDraftAddressLoading :: TestTree
 testDraftAddressLoading = testGroup "draft address loading"
   [ testGroup name
       [ testCase "preserves unfinished input after a valid mailbox" $ do
           let raw = "alice@example.test, <unfinished"
-          loadAddress raw @?= [Text.decodeUtf8 raw]
+          loadAddress raw @?= Right [Text.decodeUtf8 raw]
       , testCase "preserves wholly invalid input" $ do
           let raw = "<unfinished"
-          loadAddress raw @?= [Text.decodeUtf8 raw]
+          loadAddress raw @?= Right [Text.decodeUtf8 raw]
       , testCase "normalizes valid addresses without losing display names or mailboxes" $
           loadAddress "Alice   <alice@example.test>,   Bob <bob@example.test>"
-            @?= ["\"Alice\" <alice@example.test>, \"Bob\" <bob@example.test>"]
+            @?= Right ["\"Alice\" <alice@example.test>, \"Bob\" <bob@example.test>"]
       , testCase "still decodes valid encoded display names" $ do
-          let actual = Text.concat $
+          let actual = Text.concat <$>
                 loadAddress "=?utf-8?Q?R=C3=B3man?= <alice@example.test>"
-          Text.isInfixOf "R\x00f3man" actual @?= True
-          Text.isInfixOf "alice@example.test" actual @?= True
-          Text.isInfixOf "=?utf-8?" actual @?= False
+          (Text.isInfixOf "R\x00f3man") <$> actual @?= Right True
+          Text.isInfixOf "alice@example.test" <$> actual @?= Right True
+          Text.isInfixOf "=?utf-8?" <$> actual @?= Right False
       , testCase "decodes a second recipient without dropping either mailbox" $
           loadAddress "alice@example.test, =?utf-8?B?UsOzbWFu?= <roman@example.test>"
-            @?= ["alice@example.test, \"R\x00f3man\" <roman@example.test>"]
+            @?= Right ["alice@example.test, \"R\x00f3man\" <roman@example.test>"]
       , testCase "quotes a decoded display-name comma so it is not a recipient separator" $
           loadAddress "=?utf-8?Q?Doe=2C_R=C3=B3man?= <roman@example.test>"
-            @?= ["\"Doe, R\x00f3man\" <roman@example.test>"]
+            @?= Right ["\"Doe, R\x00f3man\" <roman@example.test>"]
       ]
   | (name, header, field) <-
       [ ("From", "from", cFrom), ("To", "to", cTo)
       , ("Cc", "cc", cCc), ("Bcc", "bcc", cBcc)
       ]
   , let loadAddress raw =
-          view (field . editEditorL . to E.getEditContents) $
-            newComposeFromMail defaultCharsets $
-              Just $ set (headers . at header) (Just raw) (createTextPlainMessage "")
+          view (field . editEditorL . to E.getEditContents) <$>
+            (newComposeFromMail defaultCharsets $
+              Just $ set (headers . at header) (Just raw) (createTextPlainMessage ""))
   ]
 
 waitForExact :: BChan PurebredEvent -> IO ListLength

@@ -155,6 +155,7 @@ import Prelude hiding (readFile, unlines)
 import Data.Maybe (fromMaybe)
 import Data.Foldable (fold, toList, traverse_)
 import Data.Functor.Identity (Identity(..))
+import Data.Functor (($>))
 import Control.Lens
        (_Just, to, at, ix, _1, _2, toListOf, traversed,
         filtered, set, over, preview, view, views, (&), firstOf, non, Traversal',
@@ -171,7 +172,7 @@ import Control.Monad.Reader (runReaderT)
 import Control.Monad.State
   ( MonadState, StateT, execStateT, get, gets, modify, put )
 import Control.Monad.Catch (MonadCatch, MonadMask, catch)
-import Control.Monad.Except (runExceptT, MonadError, throwError)
+import Control.Monad.Except (runExceptT, MonadError, throwError, liftEither)
 import Control.Monad.IO.Class (MonadIO(liftIO))
 import Control.Exception (IOException)
 import Data.Text.Zipper
@@ -1453,16 +1454,22 @@ handleConfirm = Action ["handle confirmation"] keepOrDiscardDraft
 -- use case can be editing an already sent mail in order to send it to
 -- anther recipient.
 --
-composeAsNew :: Action 'ViewMail 'ScrollingMailView ()
+composeAsNew :: Action 'ViewMail 'ScrollingMailView Bool
 composeAsNew = Action ["edit mail as new"] $
   preuse (asThreadsView .  miListOfMails . to L.listSelectedElement . _Just . _2 . _2)
     >>= maybe
-      (showWarning "No mail selected")
+      (showWarning "No mail selected" $> False)
       (\mail -> do
         pmail <- use (asMailView . mvMail)
         charsets <- use (asConfig . confCharsets)
-        runExceptT (specialCaseForDraft mail)
-          >>= either showError (const $ assign asCompose (newComposeFromMail charsets pmail))
+        runExceptT (
+          do compose <- liftEither $ newComposeFromMail charsets pmail
+             specialCaseForDraft mail
+             pure compose
+             )
+          >>= \case
+          Left err -> showError err $> False
+          Right c -> assign asCompose c $> True
       )
 
 -- | This is a special case workaround for draft mails used by
@@ -1862,7 +1869,7 @@ initialCompose mailboxes =
 
 -- | Set the compose state from an existing mail. This is typically
 -- used for re-editing draft mails.
-newComposeFromMail :: CharsetLookup -> Maybe MIMEMessage -> Compose
+newComposeFromMail :: CharsetLookup -> Maybe MIMEMessage -> Either Error Compose
 newComposeFromMail charsets m =
   let subject = preview (_Just . headerSubject charsets . _Just) m
       decodeAddressNames
@@ -1893,16 +1900,16 @@ newComposeFromMail charsets m =
       to' = addressHeader "to" parseAddressList
       cc = addressHeader "cc" parseAddressList
       bcc = addressHeader "bcc" parseAddressList
-      attachments' =
-        view vector $ toMIMEMessage charsets <$> toListOf (_Just . entities) m
       orEmpty = view (non "")
-   in Compose
+   in do
+    attachments' <- traverse (toMIMEMessage charsets) (toListOf (_Just . entities) m)
+    pure $ Compose
         (statefulEditor $ E.editorText ComposeFrom (Just 1) from)
         (statefulEditor $ E.editorText ComposeTo (Just 1) to')
         (statefulEditor $ E.editorText ComposeCc (Just 1) cc)
         (statefulEditor $ E.editorText ComposeBcc (Just 1) bcc)
         (statefulEditor $ E.editorText ComposeSubject (Just 1) (orEmpty subject))
-        (L.list ComposeListOfAttachments attachments' 1)
+        (L.list ComposeListOfAttachments (view vector attachments') 1)
         initialDraftConfirmDialog
 
 initialDraftConfirmDialog :: Dialog ConfirmDraft Name
