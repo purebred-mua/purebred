@@ -36,6 +36,11 @@ index d7a6b3a..fabcf9a 100644
            apt-get update
 -          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo5
 +          apt-get install -y --no-install-recommends gnupg ca-certificates dirmngr curl git software-properties-common libtinfo6
+@@ -145,3 +153,3 @@ jobs:
+       - name: checkout
+-        uses: actions/checkout@v4
++        uses: actions/checkout@v7
+         with:
 @@ -166,3 +174,7 @@ jobs:
            echo "    ghc-options: -Werror=incomplete-patterns -Werror=incomplete-uni-patterns" >> cabal.project
 +          if [ "${{ matrix.unused-imports }}" = "true" ]; then
@@ -45,7 +50,8 @@ index d7a6b3a..fabcf9a 100644
            cat >> cabal.project <<EOF
            EOF
 @@ -181,5 +193,5 @@ jobs:
-         uses: actions/cache/restore@v4
+-        uses: actions/cache/restore@v4
++        uses: actions/cache/restore@v6
          with:
 -          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
 +          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
@@ -64,7 +70,8 @@ index d7a6b3a..fabcf9a 100644
        - name: tests
          run: |
 @@ -223,3 +243,3 @@ jobs:
-         uses: actions/cache/save@v4
+-        uses: actions/cache/save@v4
++        uses: actions/cache/save@v6
          with:
 -          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ github.sha }}
 +          key: ${{ runner.os }}-stonking-${{ matrix.compiler }}-${{ github.sha }}${{ matrix.cache-suffix }}
