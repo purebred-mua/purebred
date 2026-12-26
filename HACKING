@@ -33,6 +33,20 @@ communication is the key here rather than hacking away.
   tainted, indicating that it must be sanitised before use.
   (The test suite is excepted from this policy.)
 
+## UI actions
+
+`Purebred.UI.Actions` is the public API for configuration and keybindings.
+Implement actions in the internal modules under `Purebred/UI/Actions/`,
+grouped by responsibility: navigation, lists, search, tags, mail display,
+composition, attachments, file browsing, address books and scrolling.
+`Common` contains shared widget access and state helpers.
+
+Keep dependencies one-way: domain modules may use shared helpers, and
+`Navigation` ties together completion, reset and focus behavior. Domain
+modules must not import `Navigation` or the public facade. Re-export new
+public actions from `Purebred.UI.Actions`; register new internal modules
+in the library's `other-modules` in `purebred.cabal`.
+
 ## Preparing release credits
 
 Before tagging a release, list contributors since the latest reachable tag:

@@ -127,6 +127,17 @@ library
                      , Purebred.Version
                      , Brick.Haskeline
   other-modules:       Paths_purebred
+                     , Purebred.UI.Actions.Common
+                     , Purebred.UI.Actions.List
+                     , Purebred.UI.Actions.Navigation
+                     , Purebred.UI.Actions.Scroll
+                     , Purebred.UI.Actions.Mail
+                     , Purebred.UI.Actions.Compose
+                     , Purebred.UI.Actions.Attachment
+                     , Purebred.UI.Actions.FileBrowser
+                     , Purebred.UI.Actions.Search
+                     , Purebred.UI.Actions.Tags
+                     , Purebred.UI.Actions.AddressBook
                      , Purebred.ReleaseContributors
                      , Purebred.Types.IFC
                      , Purebred.Types.Items
