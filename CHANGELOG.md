@@ -5,6 +5,8 @@ will be assigned a version and date when the first release is prepared.
 
 ## Unreleased
 
+## 1.0.0.0 - 2026-12-27
+
 ### Added
 
 - An About dialog (`F1`) showing the application version, authors and release
@@ -36,4 +38,6 @@ will be assigned a version and date when the first release is prepared.
 ### Known limitations
 
 - Purebred is still in development and is not ready for serious use.
-- OpenPGP and S/MIME support are not yet implemented.
+- Encryption: OpenPGP and S/MIME support are not yet implemented.
+- Draft recovery: composition is held in memory until explicitly
+  saved. Unsaved work can be lost on a crash.
