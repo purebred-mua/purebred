@@ -75,8 +75,7 @@ In no particular order, planned features include:
 
 ## Try it
 
-Use the Nix flake or build from source with Cabal. Cabal builds are tested
-by CI; the Nix flake is not.
+Use the Nix flake or build from source with Cabal.
 
 ### Nix
 
@@ -200,3 +199,25 @@ Keep the matching GHC and its package environment available when running
 Purebred: Dyre needs them to compile your configuration. If you use
 `GHCOPTS` to control package visibility, include both `-package purebred`
 and `-package purebred-icu`.
+
+
+## More screenshots
+
+![Purebred showing lazy loaded threads](docs/screenshots/1.0/index_lazy_loaded.png)
+
+*Figure 1: Threads loaded on demand in batches of 128*
+
+
+![Purebred showing the mail view](docs/screenshots/1.0/mailview.png)
+
+*Figure 2: Browsing a thread and reading the selected message.*
+
+
+![Purebred's mail composition editor](docs/screenshots/1.0/compose.png)
+
+*Figure 3: Composing a message and managing it's attachments*
+
+
+![Stay in control when opening attachments using external programs](docs/screenshots/1.0/external_viewer.png)
+
+*Figure 4: Closing an external attachment viewer from Purebred*
