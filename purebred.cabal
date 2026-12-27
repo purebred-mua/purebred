@@ -1,6 +1,6 @@
 cabal-version:       2.4
 name:                purebred
-version:             2022.1
+version:             1.0.0.0
 synopsis:            An mail user agent built around notmuch
 description:
   .
@@ -25,7 +25,7 @@ license:             AGPL-3.0-or-later
 license-file:        LICENSE
 author:              Róman Joost & Fraser Tweedale
 maintainer:          frase@frase.id.au
-copyright:           2017-2022  Purebred contributors
+copyright:           2017-2026 Purebred contributors
 category:            Email
 build-type:          Simple
 
