@@ -34,6 +34,7 @@ module Purebred.UI.Actions.Compose
   , sendMail
   , initialCompose
   , newComposeFromMail
+  , isDraftPath
   , clearMailComposition
   ) where
 
@@ -45,7 +46,7 @@ import Control.Lens
   , Field2(_2))
 import Control.Monad (when, (>=>))
 import Control.Monad.Catch (MonadCatch, MonadMask, catch)
-import Control.Monad.Except (runExceptT, MonadError, throwError, liftEither)
+import Control.Monad.Except (runExceptT, MonadError, catchError, throwError, liftEither)
 import Control.Monad.IO.Class (MonadIO(liftIO))
 import Control.Monad.Reader (runReaderT)
 import Control.Monad.State (gets, modify, MonadState(get))
@@ -67,6 +68,8 @@ import Data.Text.Encoding.Error (lenientDecode)
 import Data.Text.Zipper (clearZipper, currentLine, insertMany)
 import Data.Time (getZonedTime)
 import Data.Vector.Lens (vector)
+import System.Directory (removeFile, renameFile, canonicalizePath)
+import Notmuch (Tag)
 import Purebred.Parser.Address (parseMailboxList, parseAddressList)
 import Purebred.Plugin.Internal (preSendHook, getPreSendHook)
 import Purebred.Storage.Mail
@@ -75,8 +78,8 @@ import Purebred.Storage.Mail
 import Purebred.System (tryIO)
 import Purebred.System.Process
   (proc, EntityCommand(EntityCommand), handleExitCodeTempfileContents, outputToText
-  , tryReadProcessStderr, runEntityCommand, draftFileResoure, createDraftFilePath
-  , createSentFilePath)
+  , tryReadProcessStderr, runEntityCommand, draftFileResoure, createDraftTempFilePath
+  , createSentFilePath, persistentDraftFilePath)
 import Purebred.Types
   (ViewName(ViewMail, Threads, ComposeView), Name(ConfirmDialog, MailListOfAttachments
   , ScrollingMailView, SearchThreadsEditor, ButtonDiscard, ComposeFrom, ComposeTo
@@ -87,10 +90,10 @@ import Purebred.Types
   , miListOfMails, mvMail, mvMailId, mvAttachments, mvBody, rhFrom, rhTo, rhCc, rhBcc
   , rhSubject, vhFrom, vhTo, vhCc, vhBcc, vhSubject, iReply, cFrom, cTo, cCc, cBcc
   , cSubject, cAttachments, cKeepDraft, cIntent, cLifecycle, cHeaders, nmDatabase
-  , nmDraftTag, nmSentTag, nmRepliedTag, confEditor, confNotmuch, confMailView
+  , nmDraftFolder, nmDraftTag, nmSentTag, nmRepliedTag, confEditor, confNotmuch, confMailView
   , confComposeView, confCharsets, confPlugins, cvSendMailCmd, cvIdentities
   , mvTextWidth, asConfig, storageServer, asThreadsView, asMailView, asCompose, asViews
-  , mailTags, mailId)
+  , mailTags, mailId, cDraftFilePath)
 import Purebred.Types.Error (Error(SendMailError, ProcessError, FileParseError))
 import Purebred.Types.Presentation (BodyPresentation)
 import Purebred.UI.Actions.Common
@@ -102,6 +105,7 @@ import Purebred.UI.Widgets (statefulEditor, editEditorL)
 import Purebred.Undo (reconcileTags, recordTagChanges)
 import Purebred.Parser.ComposeIntent (serialiseComposeIntent, parseComposeIntent)
 import System.Random (getStdRandom, uniform)
+import System.FilePath ((</>), takeDirectory)
 import qualified Brick
 import qualified Purebred.Storage.Client
 import qualified Data.IMF.Text as AddressText
@@ -145,23 +149,16 @@ invokeEditor :: ViewName -> Name -> Action v ctx ()
 invokeEditor n w =
   Action
     ["invoke external editor"]
-    (let updatePart t =
-              modifying
-                (asCompose . cAttachments)
-                (\list' -> case L.listSelectedElement list' of
-                    Nothing -> L.listInsert 0 (createTextPlainMessage t) list'
-                    Just _ -> L.listModify (setTextPlainBody t) list')
-         errormsg e =
-           (ProcessError $
-           "Editor exited abnormally ( " <>
-           show e <> " ). Press Esc to continue.")
+    (let errormsg e = (
+           ProcessError $ "Editor exited abnormally ( "
+           <> show e <> " ). Press Esc to continue.")
       in stateSuspendAndResume $
          runExceptT invokeEditor' >>=
          either (\e -> do
                     showError (errormsg e)
                     modify clearMailComposition
                     switchMode' n w
-                ) updatePart)
+                ) updatePartAfterEdit)
 
 -- | Suspends Purebred to invoke a command for editing an
 -- attachment. Currently only supports re-editing the body text of an
@@ -170,8 +167,17 @@ invokeEditor n w =
 edit :: Action 'ComposeView 'ComposeListOfAttachments ()
 edit =
   Action
-    ["edit file"]
-    (stateSuspendAndResume (editAttachment ComposeView ComposeListOfAttachments))
+  { _aDescription = ["edit file"]
+  , _aAction = selectedItemHelper (asCompose . cAttachments) $ \m ->
+        case preview (headers . contentDisposition . folded . dispositionType) m of
+          Just Inline ->
+            let errormsg e = ProcessError $
+                  "Editor exited abnormally ( " <>
+                  show e <> " ). Press Esc to continue."
+            in stateSuspendAndResume $ runExceptT invokeEditor' >>=
+                either (showError . errormsg) updatePartAfterEdit
+          _ -> showWarning "Not yet implemented. See #182"
+  }
 
 -- | Check whether a mail composition is in progress.
 hasActiveCompose :: Action v ctx Bool
@@ -349,27 +355,56 @@ composeAsNew = Action ["edit mail as new"] $ do
               runExceptT (do
                 intent <- restoreComposeIntent pmail displayedMail
                 compose <- liftEither $ newComposeFromMail intent charsets pmail
-                specialCaseForDraft displayedMail
-                pure compose)
+                specialCaseForDraft displayedMail compose
+                )
                 >>= \case
                   Left err -> showError err $> False
                   Right c -> assign asCompose c $> True
 
+
+hasDraftTag
+  :: Tag
+  -> NotmuchMail
+  -> Bool
+hasDraftTag draftTag mail = draftTag `elem` view mailTags mail
+
+isDraftPath
+  :: (MonadError Error m, MonadIO m)
+  => FilePath
+  -> FilePath
+  -> m Bool
+isDraftPath drafts mailFilepath = do
+  actual <- tryIO $ canonicalizePath (takeDirectory mailFilepath)
+  expected <- traverse (tryIO . canonicalizePath)
+    [ drafts </> "cur", drafts </> "new"]
+  pure $ actual `elem` expected
+
 -- | This is a special case workaround for draft mails used by
--- 'composeAsNew'. If the mail we're handling is a draft mail, remove
--- the draft on the file system, otherwise do nothing. That will
--- result in creating a copy mail object for non-draft mails.
+-- 'composeAsNew'. Set the backing file in our compose state if
+-- derived from a draft mail.
 --
 specialCaseForDraft ::
      (MonadState AppState m, MonadIO m, MonadError Error m)
   => NotmuchMail
-  -> m ()
-specialCaseForDraft mail = do
+  -> Compose
+  -> m Compose
+specialCaseForDraft mail c = do
   server <- use storageServer
+  maildir <- use (asConfig . confNotmuch . nmDatabase)
   draftTag <- use (asConfig . confNotmuch . nmDraftTag)
-  when (draftTag `elem` view mailTags mail)
-    $ Purebred.Storage.Client.mailFilepath mail server
-      >>= flip Purebred.Storage.Client.unindexFilePath server
+  draftFolder <- use (asConfig . confNotmuch . nmDraftFolder)
+  let drafts = maildir </> draftFolder
+
+  if hasDraftTag draftTag mail then do
+    mailFilepath <- Purebred.Storage.Client.mailFilepath mail server
+    pathCheck <- isDraftPath drafts mailFilepath
+    pure $ if pathCheck then
+      set cDraftFilePath (Just mailFilepath) c
+      else
+      c
+  else
+    pure c
+
 
 -- | Restore the composition intention like reply from the draft message
 -- If this is not a draft, default to new mail
@@ -398,27 +433,49 @@ restoreComposeIntent draft displayMail = do
 
 -- | Build the MIMEMessage, sanitize filepaths, serialize and send it
 --
-sendMail :: (MonadState AppState m, MonadCatch m, MonadIO m) => m Bool
+sendMail
+  :: (MonadState AppState m, MonadCatch m, MonadIO m)
+  => m Bool
 sendMail = do
   charsets <- use (asConfig . confCharsets)
   result <- gets (validateComposeFields . extractRawHeaders)
   replytype <- preuse (asCompose . cIntent . iReply . _2)
+  defMailboxes <- use (asConfig . confComposeView . cvIdentities)
   case result of
     Left msg -> showUserMessage msg $> False
     Right hdrs -> do
-      let mailbuilder m = m
+      let transformer m = m
                 & set (headerFrom charsets) (Single <$> view vhFrom hdrs)
                 & set (headerTo charsets) (view vhTo hdrs)
                 & set (headerCC charsets) (view vhCc hdrs)
                 & set (headerBCC charsets) (view vhBcc hdrs)
-      buildMail (view vhSubject hdrs) mailbuilder $ \bs -> do
-        r <- runExceptT (trySendAndCatch bs)
-        case r of
-          Left err -> showError err $> False
-          Right _ -> do
-            archiveSentMail bs
-            tagRepliedMail replytype
-            pure True
+          send bs = do
+            r <- runExceptT (trySendAndCatch bs)
+            case r of
+                Left err -> showError err $> False
+                Right _ -> do
+                    isArchived <- runExceptT $ do
+                      archiveSentMail bs
+                      removeDraftFile
+                    case isArchived of
+                      Left _ -> showWarning $
+                        "Message sent, but archiving failed. \
+                        \The draft was preserved; sending it again may deliver a duplicate."
+                      Right _ -> pure ()
+                    -- reply tagging and composition clearing can always run
+                    -- even if we fail archiving and cleanup
+                    tagRepliedMail replytype
+                    -- clear entire composition state
+                    assign asCompose (initialCompose defMailboxes)
+                    pure True
+
+      message <- assembleMessage (view vhSubject hdrs) transformer
+
+      -- run pre-send hooks
+      hooks <- uses (asConfig . confPlugins) (fmap (getPreSendHook . view preSendHook))
+      m' <- use asConfig >>= runReaderT (foldr (>=>) pure hooks message)
+
+      send (buildMessage m')
 
 tagRepliedMail
   :: (MonadState AppState m, MonadIO m)
@@ -435,17 +492,14 @@ tagRepliedMail replytype = do
           >>= \changes -> recordTagChanges [changes] *> reconcileTags [view _2 changes]
         either showError pure tagResult
 
-archiveSentMail :: (MonadState AppState m, MonadIO m) => B.Builder -> m ()
+archiveSentMail :: (MonadState AppState m, MonadError Error m, MonadIO m) => B.Builder -> m ()
 archiveSentMail builder = do
   server <- use storageServer
   maildir <- use (asConfig . confNotmuch . nmDatabase)
   sentTag <- use (asConfig . confNotmuch . nmSentTag)
-  r <- runExceptT(do
-            fp <- createSentFilePath maildir
-            tryIO $ LB.writeFile fp (B.toLazyByteString builder)
-            Purebred.Storage.Client.indexFilePath fp [sentTag] server
-            )
-  either showError pure r
+  fp <- createSentFilePath maildir
+  tryIO $ LB.writeFile fp (B.toLazyByteString builder)
+  Purebred.Storage.Client.indexFilePath fp [sentTag] server
 
 extractRawHeaders :: AppState -> RawHeaders
 extractRawHeaders s =
@@ -482,15 +536,14 @@ validateComposeFields raw = do
     parseField widget parser =
       first (makeWarning widget . T.pack) . parser
 
--- | Build a mail with common headers, sanitize it, run pre-send hooks and
--- serialize it before executing the continuation.
-buildMail
+-- | Assemble the mail with common headers and sanitize it
+--
+assembleMessage
   :: (MonadState AppState m, MonadIO m)
   => T.Text
   -> (MIMEMessage -> MIMEMessage)
-  -> (B.Builder -> m a)
-  -> m a
-buildMail subject mailbuilder k = do
+  -> m MIMEMessage
+assembleMessage subject transformer = do
   charsets <- use (asConfig . confCharsets)
   now <- liftIO getZonedTime
   attachments' <- uses (asCompose . cAttachments . L.listElementsL) toList
@@ -507,16 +560,13 @@ buildMail subject mailbuilder k = do
 
   let referencesHdr = view headerReferences cHdrs
       replyToHdr = view headerInReplyTo cHdrs
-      m = mailbuilder mail
+      m = transformer mail
         & set (headerSubject charsets) (Just subject)
         & set headerDate (Just now)
         & set headerInReplyTo replyToHdr
         & set headerReferences referencesHdr
         & sanitizeMail charsets
-  -- run pre-send hooks
-  hooks <- uses (asConfig . confPlugins) (fmap (getPreSendHook . view preSendHook))
-  m' <- use asConfig >>= runReaderT (foldr (>=>) pure hooks m)
-  k (buildMessage m')
+  pure m
 
 -- | Send the mail, but catch and show an error if it happened.
 trySendAndCatch
@@ -524,8 +574,7 @@ trySendAndCatch
   => B.Builder -> m ()
 trySendAndCatch m = do
   cmd <- use (asConfig . confComposeView . cvSendMailCmd)
-  defMailboxes <- use (asConfig . confComposeView . cvIdentities)
-  (liftIO (cmd m) >>= either throwError (const $ assign asCompose (initialCompose defMailboxes)))
+  (liftIO (cmd m) >>= either throwError pure)
     `catch` (throwError . SendMailError . (show :: IOException -> String))
 
 -- | santize the mail before we send it out
@@ -547,6 +596,7 @@ initialCompose mailboxes =
     NewMail
     Idle
     (Headers [])
+    Nothing
 
 -- | Set the compose state from an existing mail. This is typically
 -- used for re-editing draft mails.
@@ -597,12 +647,52 @@ newComposeFromMail intent charsets m =
         (Headers []
           & set headerInReplyTo (maybe [] (view headerInReplyTo) m)
           & set headerReferences (maybe [] (view headerReferences) m))
+        Nothing
 
 initialDraftConfirmDialog :: Dialog ConfirmDraft Name
 initialDraftConfirmDialog = dialog
   (Just (Brick.txt "Keep draft?"))
   (Just (ButtonKeep, [("Keep", ButtonKeep, Keep), ("Discard", ButtonDiscard, Discard)]))
   50
+
+mailbodyScratchFile ::(MonadIO m, MonadError Error m, MonadState AppState m) => m FilePath
+mailbodyScratchFile = do
+  draftFolder <- use (asConfig . confNotmuch . nmDraftFolder)
+  mailRoot <- use (asConfig . confNotmuch . nmDatabase)
+  createDraftTempFilePath (mailRoot </> draftFolder)
+
+getOrCreateDraftFile :: (MonadIO m, MonadError Error m, MonadState AppState m) => m (FilePath, Bool)
+getOrCreateDraftFile = do
+  draftFolder <- use (asConfig . confNotmuch . nmDraftFolder)
+  mailRoot <- use (asConfig . confNotmuch . nmDatabase)
+  draftFilePath <- use (asCompose . cDraftFilePath)
+  case draftFilePath of
+    Just path -> pure (path, False)
+    Nothing -> do
+      path <- persistentDraftFilePath (mailRoot </> draftFolder)
+      pure (path, True)
+
+cleanupDraftFileOnError :: (MonadIO m, MonadError Error m) => FilePath -> Error -> m a
+cleanupDraftFileOnError path original = do
+  result <- liftIO $ runExceptT $ tryIO $ removeFile path
+  case result of
+    Right () -> throwError original
+    Left cleanupError ->
+      throwError $ ProcessError $
+        "Draft save failed: " <> show original
+        <> "; could not remove " <> path <> ": " <> show cleanupError
+
+removeDraftFile
+  :: (MonadState AppState m, MonadError Error m, MonadIO m)
+  => m ()
+removeDraftFile = do
+  draftFile <- use (asCompose . cDraftFilePath)
+  case draftFile of
+    Nothing -> pure ()
+    Just fp -> do
+      server <- use storageServer
+      Purebred.Storage.Client.unindexFilePath fp server
+      assign (asCompose . cDraftFilePath) Nothing
 
 -- | Serialise the WireEntity and write it to a temporary file. If no WireEntity
 -- exists (e.g. composing a new mail) just use the empty file. When the
@@ -611,37 +701,35 @@ initialDraftConfirmDialog = dialog
 -- it. Set it in the Appstate.
 invokeEditor' ::
      (MonadError Error m, MonadIO m, MonadState AppState m, MonadMask m)
-  => m T.Text
+  => m (FilePath, T.Text)
 invokeEditor' = do
-  maildir <- use (asConfig . confNotmuch . nmDatabase)
+  draftFile <- mailbodyScratchFile
   cmd <- use (asConfig . confEditor)
   maybeEntity <- preuse (asCompose . cAttachments . to L.listSelectedElement . _Just . _2 . to getTextPlainPart . _Just)
   let
     mkEntity :: (MonadError Error m) => m B.ByteString
     mkEntity = maybe (pure mempty) entityToBytes maybeEntity
     entityCmd = EntityCommand handleExitCodeTempfileContents
-      (draftFileResoure maildir) (\_ fp -> proc cmd [fp]) tryReadProcessStderr
-  fmap outputToText . runEntityCommand . entityCmd =<< mkEntity
+      (draftFileResoure draftFile) (\_ fp -> proc cmd [fp]) tryReadProcessStderr
+  fmap (\body -> (draftFile, outputToText body)) . runEntityCommand . entityCmd =<< mkEntity
 
-editAttachment ::
-     (MonadState AppState m, MonadIO m, MonadMask m) => ViewName -> Name -> m ()
-editAttachment n w =
-  selectedItemHelper (asCompose . cAttachments) $ \m ->
-    case preview (headers . contentDisposition . folded . dispositionType) m of
-      Just Inline ->
-        let updatePart t =
-              modifying
-                (asCompose . cAttachments)
-                (\list' -> case L.listSelectedElement list' of
+updatePartAfterEdit
+  :: (MonadIO m, MonadState AppState m)
+  => (FilePath, T.Text)
+  -> m ()
+updatePartAfterEdit (scratchfilepath, t) = do
+  modifying (asCompose . cAttachments) (
+    \list' -> case L.listSelectedElement list' of
                     Nothing -> L.listInsert 0 (createTextPlainMessage t) list'
-                    Just _ -> L.listModify (setTextPlainBody t) list')
-            errormsg e =
-              ProcessError $
-              "Editor exited abnormally ( " <>
-              show e <> " ). Press Esc to continue."
-         in runExceptT invokeEditor' >>=
-            either (\e -> showError (errormsg e) *> switchMode' n w) updatePart
-      _ -> showWarning "Not yet implemented. See #182"
+                    Just _ -> L.listModify (setTextPlainBody t) list'
+    )
+  keepDraft >>= \case
+           Left err -> showError err
+           Right _ -> do
+             result <- runExceptT $ tryIO $ removeFile scratchfilepath
+             case result of
+               Left err -> showError err
+               Right _ -> pure ()
 
 -- | Insert or replace a fully prepared reply
 --
@@ -667,12 +755,19 @@ keepOrDiscardDraft = do
   case fmap snd r of
     Just Keep -> keepDraft
       >>= \case
-      Left err -> showError err *> pure False
-      Right _ -> showInfo "Draft saved" *> modify clearMailComposition *> pure True
-    _anyOtherFailures -> do
-      showInfo "Draft discarded"
-      modify clearMailComposition
-      pure True
+      Left err -> showError err $> False
+      Right _ -> showInfo "Draft saved" *> modify clearMailComposition $> True
+    Just Discard -> discard
+    Nothing -> discard
+  where
+    discard = do
+      result <- runExceptT removeDraftFile
+      case result of
+        Left err -> showWarning ("Error when removing draft file: " <> T.pack (show err)) $> False
+        Right _ -> do
+          showInfo "Draft discarded"
+          modify clearMailComposition
+          pure True
 
 keepDraft :: (MonadState AppState m, MonadIO m) => m (Either Error ())
 keepDraft = do
@@ -691,7 +786,7 @@ keepDraft = do
         case parser rawText of
           Right addrs -> set headerSetter addrs
           Left _ -> set setter (Just $ T.encodeUtf8 rawText)
-    mailbuilder m = m
+    transformer m = m
                 & setHeaderWithFallback (view rhFrom hdrs)
                 (fmap (map Single) . parseMailboxList) (headerFrom charsets) (headers . at "from")
                 & setHeaderWithFallback (view rhTo hdrs)
@@ -701,11 +796,19 @@ keepDraft = do
                 & setHeaderWithFallback (view rhBcc hdrs)
                 parseAddressList (headerBCC charsets) (headers . at "bcc")
                 & set (headers . at composeIntentHeader) (Just $ serialiseComposeIntent (view (asCompose . cIntent) s))
-  buildMail (view rhSubject hdrs) mailbuilder $ \bs -> do
-    server <- use storageServer
-    maildir <- use (asConfig . confNotmuch . nmDatabase)
-    draftTag <- use (asConfig . confNotmuch . nmDraftTag)
-    runExceptT ( do
-        fp <- createDraftFilePath maildir
-        tryIO $ LB.writeFile fp (B.toLazyByteString bs)
-        Purebred.Storage.Client.indexFilePath fp [draftTag] server )
+    writeDraft bs = do
+      server <- use storageServer
+      draftTag <- use (asConfig . confNotmuch . nmDraftTag)
+      runExceptT $ do
+        tmpfp <- mailbodyScratchFile
+        draftFilePath <- (do
+          tryIO $ LB.writeFile tmpfp (B.toLazyByteString bs)
+          (path, created) <- getOrCreateDraftFile
+          tryIO (renameFile tmpfp path) `catchError` \err ->
+            if created then cleanupDraftFileOnError path err else throwError err
+          pure path
+          ) `catchError` cleanupDraftFileOnError tmpfp
+        assign (asCompose . cDraftFilePath) (Just draftFilePath)
+        Purebred.Storage.Client.reindexFilePath draftFilePath [draftTag] server
+  message <- assembleMessage (view rhSubject hdrs) transformer
+  writeDraft (buildMessage message)

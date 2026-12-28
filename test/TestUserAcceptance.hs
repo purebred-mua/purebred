@@ -48,9 +48,16 @@ import UAT.Composition
   , testKeepDraftPreservesCompositionOnFailure
   , testKeepDraftPreservesInvalidAddresses
   , testKeepDraftPreservesUnicodeAddresses
+  , testDraftSurvivesCrashAndReediting
+  , testResumedDraftSurvivesFailedSend
+  , testResumedDraftSurvivesFailedSave
+  , testDiscardsResumedDraft
+  , testDraftPathDisplay
+  , testConfiguredDraftFolder
   , testEditingMailHeaders
   , testEditAsNewDecodesNonASCIIHeaders
   , testEditAsNewDecodingFailureStaysInMailView
+  , testInboxEditAsNew
   , testRepliesToMailSuccessfully
   , testReplyPreservesThreadingHeaders
   , testReplyPreservesThreadingHeadersWithAttachment
@@ -72,6 +79,7 @@ import UAT.Configuration
   ( testConfig
   , testFileBrowserInvalidPath
   , testAddAttachments
+  , testRejectsDraftFolderPaths
   )
 import UAT.Mail
   ( testAutoview
@@ -197,6 +205,13 @@ main = do
       , testKeepDraftPreservesCompositionOnFailure
       , testKeepDraftPreservesInvalidAddresses
       , testKeepDraftPreservesUnicodeAddresses
+      , testDraftSurvivesCrashAndReediting
+      , testResumedDraftSurvivesFailedSend
+      , testResumedDraftSurvivesFailedSave
+      , testDiscardsResumedDraft
+      , testDraftPathDisplay
+      , testConfiguredDraftFolder
+      , testRejectsDraftFolderPaths
       , testDiscardsMail
       , testShowsNewMail
       , testConfirmDialogResets
@@ -228,3 +243,4 @@ main = do
       <> testRejectsInvalidTaggingInputOnEnter
       <> testSendRejectsInvalidAddresses
       <> testSendAllowsRecipientOnlyMessages
+      <> testInboxEditAsNew

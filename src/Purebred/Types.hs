@@ -119,6 +119,7 @@ module Purebred.Types
   , cIntent
   , cLifecycle
   , cHeaders
+  , cDraftFilePath
   , ConfirmDraft(..)
 
     -- ** File Browser
@@ -166,6 +167,7 @@ module Purebred.Types
   , ThreadLoadStrategy(..)
   , nmSearch
   , nmDatabase
+  , nmDraftFolder
   , nmThreadLoadStrategy
   , nmThreadSort
   , nmNewTag
@@ -504,6 +506,7 @@ data Compose = Compose
     , _cIntent :: ComposeIntent
     , _cLifecycle :: ComposeLifecycle
     , _cHeaders :: Headers -- ^ Threading headers stored independently of MIME parts.
+    , _cDraftFilePath :: Maybe FilePath -- ^ Path of the recoverable backing draft, if one exists.
     }
 
 cFrom :: Lens' Compose (StatefulEditor T.Text Name)
@@ -536,10 +539,16 @@ cLifecycle = lens _cLifecycle (\c x -> c { _cLifecycle = x })
 cHeaders :: Lens' Compose Headers
 cHeaders = lens _cHeaders (\c x -> c { _cHeaders = x })
 
+cDraftFilePath :: Lens' Compose (Maybe FilePath)
+cDraftFilePath = lens _cDraftFilePath (\c x -> c { _cDraftFilePath = x })
+
 data NotmuchSettings =
   NotmuchSettings
     { _nmSearch :: T.Text -- ^ The default query used on startup.
     , _nmDatabase :: FilePath -- ^ The 'FilePath' to the database.
+    , _nmDraftFolder :: String
+    -- ^ Single draft folder name beneath the mail root, without path separators.
+    -- Defaults to @Drafts@.
     , _nmThreadLoadStrategy :: ThreadLoadStrategy
     -- ^ Whether thread search results are eager or lazily chunked.
     , _nmThreadSort :: Sort
@@ -560,6 +569,7 @@ instance NFData NotmuchSettings where
   rnf nm = rnf
     ( _nmSearch nm
     , _nmDatabase nm
+    , _nmDraftFolder nm
     , _nmThreadLoadStrategy nm
     , fromEnum (_nmThreadSort nm)
     , (_nmNewTag nm, _nmDraftTag nm, _nmSentTag nm, _nmRepliedTag nm)
@@ -577,6 +587,9 @@ nmSearch = lens _nmSearch (\nm x -> nm { _nmSearch = x })
 
 nmDatabase :: Lens' NotmuchSettings FilePath
 nmDatabase = lens _nmDatabase (\nm x -> nm { _nmDatabase = x })
+
+nmDraftFolder :: Lens' NotmuchSettings String
+nmDraftFolder = lens _nmDraftFolder (\nm x -> nm { _nmDraftFolder = x })
 
 nmThreadLoadStrategy :: Lens' NotmuchSettings ThreadLoadStrategy
 nmThreadLoadStrategy =

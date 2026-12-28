@@ -165,12 +165,19 @@ import Control.Monad ((>=>), unless)
 import Options.Applicative hiding (str)
 import Control.Monad.Trans.Cont (ContT(..), evalContT)
 import Control.Monad.IO.Class (liftIO)
+import Control.Exception (IOException, try)
+import Control.Monad.Except (ExceptT(..), runExceptT)
 import qualified Options.Applicative.Builder as Builder
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as LT
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (lookupEnv)
 import System.FilePath.Posix ((</>))
+import System.IO.Temp (withTempFile)
+import System.IO (hPutStr, hFlush)
 import Data.Version (showVersion)
+import Data.Foldable (traverse_)
+import Data.Functor ((<&>))
 import Paths_purebred (version, getLibDir)
 import System.Exit (die)
 import qualified Graphics.Vty as Vty
@@ -275,6 +282,47 @@ optParser verInfo kbInfo = info
    <> progDesc "purebred"
    <> header ("a search based, terminal mail user agent - " <> versionString))
 
+checkFolderWritable :: FilePath -> ExceptT FilePath IO ()
+checkFolderWritable fp = ExceptT $
+  (try run :: IO (Either IOException ())) <&> either (\_ -> Left fp) pure
+  where
+    run = withTempFile fp ".write-check" check
+    check _path handle = hPutStr handle "probe" >> hFlush handle
+
+makeDraftsMaildir :: FilePath -> ExceptT FilePath IO ()
+makeDraftsMaildir fp = ExceptT $
+   (try (run fp) :: IO (Either IOException ())) <&> either (\_ -> Left fp) pure
+  where
+    run = createDirectoryIfMissing True
+
+-- | Validate the Drafts folder needed to save mail composition before
+-- sending
+--
+-- Note: It really needs to be a folder name, give due to the fact
+-- that we index the MIMEMessage with notmuch. It takes a relative
+-- path to the maildir. Here we need construct an absolute path to
+-- create and check whether we can write to it.
+--
+validateDraftFolder :: Configuration -> IO ()
+validateDraftFolder cfg =
+  let draftFolder = view (confNotmuch . nmDraftFolder) cfg
+      dbPath = view (confNotmuch . nmDatabase) cfg
+      pathsToCheck = [
+          dbPath </> draftFolder </> "cur"
+        , dbPath </> draftFolder </> "new"
+        , dbPath </> draftFolder </> "tmp"
+        ]
+  in do
+  unless (not (null draftFolder)
+          && draftFolder /= "."
+          && draftFolder /= ".."
+          && not (any (\c -> c == '/' || c == '\0') draftFolder)) $
+    die $ "Invalid draft folder name: " <> draftFolder <> " Use a single name, not a path, '.' or '..'."
+  draftsExist <- runExceptT $ traverse_ (\fp -> makeDraftsMaildir fp >> checkFolderWritable fp) pathsToCheck
+  case draftsExist of
+    Left path -> die $ "Can't write to " <> path <> " Please make sure the path exists and is writable."
+    Right _ -> pure ()
+
 launch :: [String] -> UserConfiguration -> IO ()
 launch ghcOpts inCfg = do
   -- Run config hooks before parsing command line options,
@@ -290,6 +338,8 @@ launch ghcOpts inCfg = do
     cfg' = Control.DeepSeq.force $ cfg
       & maybe id (set (confNotmuch . nmDatabase)) (databaseFilepath opts)
       . maybe id (set (confNotmuch . nmSearch) . view packed) (searchOverride opts)
+
+  validateDraftFolder cfg'
 
   -- Create a channel for sending custom events into Brick event loop.
   --

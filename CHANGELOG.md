@@ -11,6 +11,10 @@ will be assigned a version and date when the first release is prepared.
   marks the original message as replied. Invalid composition intent prevents
   resumption and leaves the draft intact, with its file path reported in the
   error (#564, #573).
+- Drafts are saved after editing the message body and remain on disk when
+  resumed. They are removed only after successful sending and archiving, or
+  when explicitly discarded. Failed saves and sends leave the composition
+  available for retry. (#351)
 
 ## 1.0.0.0 - 2026-12-27
 

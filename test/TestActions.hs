@@ -26,13 +26,16 @@ import qualified Brick.Widgets.Edit as E
 import qualified Brick.Widgets.List as L
 import Control.Lens (at, set, to, toListOf, view)
 import Control.Monad (forM_)
-import Control.Monad.Except (runExcept)
+import Control.Monad.Except (runExcept, runExceptT)
 import Control.Concurrent (killThread)
 import Data.Bifunctor (first)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LB
 import System.Timeout (timeout)
+import System.Directory (createDirectoryIfMissing, createDirectoryLink, getCurrentDirectory)
+import System.FilePath.Posix ((</>), takeFileName)
+import System.IO.Temp (withTempDirectory)
 import qualified Data.Vector as Vector
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
@@ -44,7 +47,7 @@ import Data.MIME
 import Purebred.Types
 import Purebred.Types.Error (Error(..))
 import Purebred.Storage.Mail (entityToBytes)
-import Purebred.UI.Actions (listLengthNotifier, newComposeFromMail)
+import Purebred.UI.Actions (isDraftPath, listLengthNotifier, newComposeFromMail)
 import Purebred.UI.Views (swapWidget)
 import Purebred.UI.Widgets (editEditorL)
 import Purebred.UI.About (authors, aboutContributors)
@@ -61,6 +64,7 @@ tests = testGroup "action tests"
       aboutContributors @?= filter (`notElem` authors) releaseContributors
   , testDraftAddressLoading
   , testDraftAttachmentDecoding
+  , testDraftPath
   , testCase "list length notifier coalesces while channel is full" $ do
       chan <- newBChan 1
       let generation = nextGeneration firstGeneration
@@ -88,6 +92,27 @@ tests = testGroup "action tests"
         Nothing -> pure ()
         Just _ -> assertFailure "cancelled notifier sent an event"
   ]
+
+testDraftPath :: TestTree
+testDraftPath = testCase "draft paths resolve relative and symlinked directories" $ do
+  cwd <- getCurrentDirectory
+  withTempDirectory cwd "draft-path-test" $ \root -> do
+    let drafts = root </> "Maildir" </> "Drafts"
+        relativeDrafts = takeFileName root </> "Maildir" </> "Drafts"
+        linkedDrafts = root </> "linked-drafts"
+        outside = root </> "Archive" </> "Drafts" </> "cur"
+        check expected folder path = do
+          result <- runExceptT (isDraftPath folder path)
+          case result of
+            Left err -> assertFailure $ "checking draft path: " <> show err
+            Right actual -> actual @?= expected
+    mapM_ (createDirectoryIfMissing True) [drafts </> "cur", drafts </> "new", outside]
+    createDirectoryLink drafts linkedDrafts
+    check True relativeDrafts (drafts </> "cur" </> "message")
+    check True relativeDrafts (drafts </> "new" </> "message")
+    check True linkedDrafts (drafts </> "cur" </> "message")
+    check True drafts (linkedDrafts </> "new" </> "message")
+    check False relativeDrafts (outside </> "message")
 
 testDraftAttachmentDecoding :: TestTree
 testDraftAttachmentDecoding = testGroup "draft attachment decoding"
