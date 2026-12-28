@@ -78,6 +78,7 @@ library
   exposed-modules:     Purebred
                      , Purebred.Config
                      , Purebred.Parser.Address
+                     , Purebred.Parser.ComposeIntent
                      , Purebred.Plugin
                      , Purebred.Plugin.TweakConfig
                      , Purebred.Storage.Mail
@@ -205,6 +206,7 @@ test-suite unit
                      , TestActions
                      , TestProcess
                      , TestTagParser
+                     , TestComposeIntent
                      , TestAddressBook
                      , TestHaskeline
                      , TestReleaseAuthors

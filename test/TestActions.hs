@@ -98,7 +98,7 @@ testDraftAttachmentDecoding = testGroup "draft attachment decoding"
   , testCase "malformed base64 prevents composition reconstruction" $
       case parse (message mime) (attachmentMessage "base64" "%%%not-base64%%%") of
         Left err -> assertFailure $ "invalid MIME fixture: " <> err
-        Right mail -> case newComposeFromMail defaultCharsets (Just mail) of
+        Right mail -> case newComposeFromMail NewMail defaultCharsets (Just mail) of
           Left (ParseError _) -> pure ()
           Left err -> assertFailure $ "expected a decoding error, got: " <> show err
           Right _ -> assertFailure "malformed attachment was accepted"
@@ -112,7 +112,7 @@ testDraftAttachmentDecoding = testGroup "draft attachment decoding"
     recompose encoding encoded = do
       original <- first ParseError $
         parse (message mime) (attachmentMessage encoding encoded)
-      compose <- newComposeFromMail defaultCharsets (Just original)
+      compose <- newComposeFromMail NewMail defaultCharsets (Just original)
       concat <$> traverse decodeRebuilt
         (Vector.toList $ view (cAttachments . L.listElementsL) compose)
     decodeRebuilt attachment = do
@@ -151,7 +151,7 @@ testDraftAddressLoading = testGroup "draft address loading"
       ]
   , let loadAddress raw =
           view (field . editEditorL . to E.getEditContents) <$>
-            (newComposeFromMail defaultCharsets $
+            (newComposeFromMail NewMail defaultCharsets $
               Just $ set (headers . at header) (Just raw) (createTextPlainMessage ""))
   ]
 
