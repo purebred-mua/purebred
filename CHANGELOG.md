@@ -5,6 +5,13 @@ will be assigned a version and date when the first release is prepared.
 
 ## Unreleased
 
+### Fixed
+
+- Resuming a reply draft preserves its composition intent, so successful sending
+  marks the original message as replied. Invalid composition intent prevents
+  resumption and leaves the draft intact, with its file path reported in the
+  error (#564, #573).
+
 ## 1.0.0.0 - 2026-12-27
 
 ### Added
