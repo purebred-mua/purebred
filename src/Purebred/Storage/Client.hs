@@ -34,6 +34,7 @@ module Purebred.Storage.Client
   , mailFilepath
   , indexFilePath
   , unindexFilePath
+  , reindexFilePath
 
   -- * Re-exports
   , Server
@@ -505,6 +506,17 @@ indexFilePath path tags_ = runMutatingCommand $ \db -> do
 unindexFilePath :: Call FilePath ()
 unindexFilePath path = runMutatingCommand $ \db ->
   void $ Notmuch.removeFile db path *> tryIO (System.Directory.removeFile path)
+
+-- | Re-index a filepath.
+-- This is needed if you overwrite the message
+-- contents for an indexed message to avoid stale or duplicate notmuch
+-- records.
+--
+reindexFilePath :: Call2 FilePath [Notmuch.Tag] ()
+reindexFilePath path tags_ = runMutatingCommand $ \db -> do
+  void $ Notmuch.removeFile db path
+  msg <- Notmuch.indexFile db path
+  liftIO $ Notmuch.messageSetTags tags_ msg `finally` Notmuch.messageClose msg
 
 ---
 --- Helper functions

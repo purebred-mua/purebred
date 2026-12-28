@@ -25,6 +25,7 @@ module UAT.Configuration
   ( testAddAttachments
   , testConfig
   , testFileBrowserInvalidPath
+  , testRejectsDraftFolderPaths
   ) where
 
 import UAT.Common
@@ -32,18 +33,49 @@ import UAT.Common
 import Data.Char (chr)
 import Control.Concurrent (threadDelay)
 import System.FilePath.Posix ((</>))
-import Control.Monad (filterM)
+import Control.Monad (filterM, forM_)
 import Data.Maybe (fromMaybe)
 import Data.List (sortBy)
 import qualified Data.ByteString.Char8 as B
+import qualified Data.ByteString.Lazy as LB
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Control.Monad.IO.Class (liftIO)
 
 import Control.Lens (_init, _last, preview, to, view)
 import System.Directory (getCurrentDirectory, listDirectory)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode(..))
 import System.Posix.Files (getFileStatus, isRegularFile)
+import System.Process.Typed (proc, readProcess, setEnv)
+import Test.Tasty.HUnit (assertEqual)
 import Test.Tasty.Tmux
+
+
+testRejectsDraftFolderPaths :: PurebredTestCase
+testRejectsDraftFolderPaths =
+  purebredTmuxSession "configured draft folder must be a single nonempty name" $ \step -> do
+    confdir <- view envConfigDir
+    notmuchcfg <- view envNotmuchConfig
+    step "reject empty names, dot entries, nested folders and absolute paths"
+    liftIO $ do
+      env <- getEnvironment
+      config <- T.decodeUtf8 <$> B.readFile (confdir </> "purebred.hs")
+      let configEnv =
+            [ ("PUREBRED_CONFIG_DIR", confdir)
+            , ("NOTMUCH_CONFIG", notmuchcfg)
+            ] <> filter (\(name, _) -> name /= "PUREBRED_CONFIG_DIR" && name /= "NOTMUCH_CONFIG") env
+          marker = "        . set (confComposeView . cvSendMailCmd)"
+      assertEqual "configuration insertion point" 1 (T.count marker config)
+      forM_ ["", ".", "..", "Work/In progress", "/tmp/Drafts"] $ \folder -> do
+        B.writeFile (confdir </> "purebred.hs") $ T.encodeUtf8 $
+          T.replace marker
+            ("        . set (confNotmuch . nmDraftFolder) " <> T.pack (show folder) <> "\n" <> marker)
+            config
+        (status, _, stderr) <- readProcess $ setEnv configEnv $
+          proc "purebred" []
+        assertEqual ("reject draft folder " <> show folder) (ExitFailure 1) status
+        assertSubstr "Invalid draft folder name" (B.unpack (LB.toStrict stderr))
 
 
 testConfig :: PurebredTestCase

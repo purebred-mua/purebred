@@ -27,6 +27,7 @@ module UAT.Composition
   , testDiscardsMail
   , testEditAsNewDecodesNonASCIIHeaders
   , testEditAsNewDecodingFailureStaysInMailView
+  , testInboxEditAsNew
   , testEditingMailHeaders
   , testFromAddressIsProperlyReset
   , testGroupReply
@@ -34,6 +35,12 @@ module UAT.Composition
   , testKeepDraftPreservesCompositionOnFailure
   , testKeepDraftPreservesInvalidAddresses
   , testKeepDraftPreservesUnicodeAddresses
+  , testDraftSurvivesCrashAndReediting
+  , testResumedDraftSurvivesFailedSend
+  , testResumedDraftSurvivesFailedSave
+  , testDiscardsResumedDraft
+  , testDraftPathDisplay
+  , testConfiguredDraftFolder
   , testRejectsInvalidCompositionInputOnEnter
   , testRejectsInvalidGatheredInputOnEnter
   , testReloadsThreadListAfterReply
@@ -71,6 +78,7 @@ import Data.MIME
   ( defaultCharsets, headers, headerFrom, headerTo, headerCC, headerBCC, headerSubject )
 import System.Directory
   ( createDirectory, doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameDirectory )
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Process.Typed
   ( byteStringInput, proc, readProcess_, readProcessStdout_, setStdin )
 import Test.Tasty.HUnit (assertEqual, assertFailure)
@@ -350,7 +358,9 @@ testDiscardsMail = purebredTmuxSession "discards draft mail" $
 
     step "no draft mail exists in Maildir"
     maildir <- view envMaildir
+    assertFileAmountInMaildir (maildir </> "Drafts" </> "cur") 0
     assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 0
+    assertFileAmountInMaildir (maildir </> "Drafts" </> "tmp") 0
 
 
 testKeepDraftMail :: PurebredTestCase
@@ -368,19 +378,15 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
 
     step "assert draft exists"
     maildir <- view envMaildir
-    assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+    path <- liftIO $ singleDraftFile (maildir </> "Drafts")
 
     step "assert the saved draft records composition intent"
-    files <- liftIO $ listDirectory (maildir </> "Drafts" </> "new")
-    case files of
-      [file] -> do
-        saved <- liftIO $ B.readFile (maildir </> "Drafts" </> "new" </> file)
-        liftIO $ case parseMail saved of
-          Left err -> assertFailure $ "saved draft: " <> err
-          Right msg -> assertEqual "draft has a nonempty composition intent header" True
-            (maybe False (not . B.null . B.strip)
-              (view (headers . at "x-purebred-composeintent") msg))
-      _ -> liftIO $ assertFailure "expected exactly one saved draft"
+    saved <- liftIO $ B.readFile path
+    liftIO $ case parseMail saved of
+      Left err -> assertFailure $ "saved draft: " <> err
+      Right msg -> assertEqual "draft has a nonempty composition intent header" True
+        (maybe False (not . B.null . B.strip)
+          (view (headers . at "x-purebred-composeintent") msg))
 
     step "search for draft"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
@@ -398,12 +404,17 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     assertSubstringS "To: user@to.test"
     assertSubstringS "Subject: Draft mail subject"
 
-    step "assert draft has been removed"
-    mdir <- view envMaildir
-    assertFileAmountInMaildir (mdir </> "Drafts" </> "new") 0
+    step "assert resuming retains the draft until sending succeeds"
+    resumedPath <- liftIO $ singleDraftFile (maildir </> "Drafts")
+    liftIO $ assertEqual "resuming reuses the saved backing file" path resumedPath
+    liftIO $ assertEqual "resuming leaves the saved bytes unchanged" saved =<< B.readFile path
 
     step "send mail"
     sendKeys "y" (Substring "Query")
+
+    step "successful sending removes the backing draft"
+    liftIO $ assertEqual "successful sending removes the backing draft" []
+      =<< draftFiles (maildir </> "Drafts")
 
     testdir <- view envConfigDir
     let fpath = testdir </> "sentMail"
@@ -412,14 +423,285 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     assertSubstr "This is a test body" decoded
 
 
+testDraftSurvivesCrashAndReediting :: PurebredTestCase
+testDraftSurvivesCrashAndReediting =
+  purebredTmuxSession "draft lifecycle: edited body survives re-editing and a crash" $ \step -> do
+    startApplication
+    composeNewMail step
+    maildir <- view envMaildir
+    let drafts = maildir </> "Drafts"
+
+    step "returning from the editor persists a complete recoverable draft"
+    path <- liftIO $ singleDraftFile drafts
+    assertMailSuccessfullyParsed path
+    saved <- liftIO $ B.readFile path
+    mapM_ (\expected -> assertSubstr expected (B.unpack saved))
+      ["To: user@to.test", "Subject: Draft mail subject", "This is a test body"]
+
+    step "re-editing updates the same backing file rather than creating another draft"
+    sendKeys "e" (Substring "This is a test body")
+    sendKeys "GoRecovered after re-editing" (Substring "Recovered after re-editing")
+    sendKeys "Escape" Unconditional
+    sendLine ": x" (Substring "Compose | Part")
+    updatedPath <- liftIO $ singleDraftFile drafts
+    liftIO $ assertEqual "backing draft path stays stable" path updatedPath
+    updated <- liftIO $ B.readFile path
+    assertSubstr "Recovered after re-editing" (B.unpack updated)
+
+    step "kill the application without giving it a chance to save on exit"
+    confdir <- view envConfigDir
+    pid <- liftIO $ read <$> readFile (confdir </> "purebred.pid")
+    liftIO $ signalProcess sigKILL pid
+    sendKeys "Enter" Unconditional
+    liftIO $ assertEqual "crash leaves the saved bytes intact" updated =<< B.readFile path
+
+    step "restart and recover the indexed draft with its latest body"
+    startApplication
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "Recovered after re-editing")
+    sendKeys "e" (Substring "Compose | Part")
+    recoveredPath <- liftIO $ singleDraftFile drafts
+    liftIO $ assertEqual "resuming reuses the backing draft" path recoveredPath
+    sendKeys "y" (Substring "Query")
+    sent <- liftIO $ B.readFile (confdir </> "sentMail")
+    assertSubstr "Recovered after re-editing" (B.unpack sent)
+    liftIO $ assertEqual "successful sending removes the draft" [] =<< draftFiles drafts
+
+
+testResumedDraftSurvivesFailedSend :: PurebredTestCase
+testResumedDraftSurvivesFailedSend =
+  purebredTmuxSession "draft lifecycle: failed send preserves a resumed draft until retry succeeds" $ \step -> do
+    notmuchcfg <- view envNotmuchConfig
+    path <- liftIO $ insertLifecycleDraft notmuchcfg
+    original <- liftIO $ B.readFile path
+    setEnvVarInSession "PUREBRED_SEND_FAIL" "1"
+    startApplication
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "Recoverable lifecycle draft body")
+    sendKeys "e" (Substring "Compose | Part")
+
+    step "a failed send preserves the original backing draft"
+    sendKeys "y" (Substring "PUREBRED_SEND_FAIL")
+    exists <- liftIO $ doesFileExist path
+    liftIO $ assertEqual "failed send retains the backing file" True exists
+    liftIO $ assertEqual "failed send leaves saved content intact" original =<< B.readFile path
+    maildir <- view envMaildir
+    remaining <- liftIO $ draftFiles (maildir </> "Drafts")
+    liftIO $ assertEqual "failed send does not duplicate the draft" [path] remaining
+    count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+      ["--config=" <> notmuchcfg, "count", "tag:draft"]
+    liftIO $ assertEqual "failed send leaves the draft indexed" "1\n" count
+
+    step "successful retry sends the body and removes the backing file"
+    sendKeys "y" (Substring "Query")
+    confdir <- view envConfigDir
+    sent <- liftIO $ B.readFile (confdir </> "sentMail")
+    assertSubstr "Recoverable lifecycle draft body" (B.unpack sent)
+    liftIO $ assertEqual "successful retry removes the backing draft" [] =<< draftFiles (maildir </> "Drafts")
+    countAfter <- liftIO $ readProcessStdout_ $ proc "notmuch"
+      ["--config=" <> notmuchcfg, "count", "tag:draft"]
+    liftIO $ assertEqual "successful retry removes the draft from the index" "0\n" countAfter
+
+    step "the archived copy remains indexed as sent and not draft"
+    archivedPaths <- liftIO $ draftFiles (maildir </> "Sent")
+    liftIO $ assertEqual "exactly one sent copy is archived" 1 (length archivedPaths)
+    mapM_ (\archivedPath -> do
+      assertMailSuccessfullyParsed archivedPath
+      liftIO $ assertEqual "archived bytes match the submitted message" sent
+        =<< B.readFile archivedPath) archivedPaths
+    indexedSentPaths <- liftIO $ B.lines . LB.toStrict <$> readProcessStdout_ (proc "notmuch"
+      ["--config=" <> notmuchcfg, "search", "--output=files", "tag:sent and not tag:draft"])
+    liftIO $ assertEqual "the archived file is indexed with sent but without draft"
+      (sort (map B.pack archivedPaths)) (sort indexedSentPaths)
+
+
+testResumedDraftSurvivesFailedSave :: PurebredTestCase
+testResumedDraftSurvivesFailedSave =
+  purebredTmuxSession "draft lifecycle: failed save preserves the previous backing draft" $ \step -> do
+    notmuchcfg <- view envNotmuchConfig
+    path <- liftIO $ insertLifecycleDraft notmuchcfg
+    original <- liftIO $ B.readFile path
+    startApplication
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "Recoverable lifecycle draft body")
+    sendKeys "e" (Substring "Compose | Part")
+    maildir <- view envMaildir
+    let drafts = maildir </> "Drafts"
+        heldDrafts = maildir </> "held-drafts"
+        heldPath = heldDrafts </> drop (length drafts + 1) path
+
+    step "make the draft destination unwritable without deleting the previous saved copy"
+    liftIO $ do
+      renameDirectory drafts heldDrafts
+      B.writeFile drafts "not a directory"
+    sendKeys "s" (Substring "Compose: Subject")
+    sendKeys "C-u" Unconditional
+    sendLine "Updated lifecycle draft subject" (Substring "Compose | Part")
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "ProcessError") >>= put
+    assertSubstringS "Subject: Updated lifecycle draft subject"
+    exists <- liftIO $ doesFileExist heldPath
+    liftIO $ assertEqual "failed save retains the previous backing file" True exists
+    liftIO $ assertEqual "failed save preserves the previous saved bytes" original =<< B.readFile heldPath
+
+    step "restore the destination and retry without leaving duplicate drafts"
+    liftIO $ do
+      removeFile drafts
+      renameDirectory heldDrafts drafts
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    updatedPath <- liftIO $ singleDraftFile drafts
+    liftIO $ assertEqual "retry keeps the backing path" path updatedPath
+    saved <- liftIO $ B.readFile updatedPath
+    assertSubstr "Subject: Updated lifecycle draft subject" (B.unpack saved)
+    assertSubstr "Recoverable lifecycle draft body" (B.unpack saved)
+
+
+testDiscardsResumedDraft :: PurebredTestCase
+testDiscardsResumedDraft =
+  purebredTmuxSession "draft lifecycle: explicit discard removes a resumed draft" $ \step -> do
+    notmuchcfg <- view envNotmuchConfig
+    _ <- liftIO $ insertLifecycleDraft notmuchcfg
+    startApplication
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "Recoverable lifecycle draft body")
+    sendKeys "e" (Substring "Compose | Part")
+
+    step "explicitly discard the resumed composition"
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Tab" (Substring "Discard")
+    sendKeys "Enter" (Substring "Query")
+    maildir <- view envMaildir
+    liftIO $ assertEqual "discard removes the saved file" [] =<< draftFiles (maildir </> "Drafts")
+    count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+      ["--config=" <> notmuchcfg, "count", "tag:draft"]
+    liftIO $ assertEqual "discard removes the indexed draft" "0\n" count
+    confdir <- view envConfigDir
+    sentExists <- liftIO $ doesFileExist (confdir </> "sentMail")
+    liftIO $ assertEqual "discard does not send the message" False sentExists
+
+
+testDraftPathDisplay :: PurebredTestCase
+testDraftPathDisplay =
+  purebredTmuxSession "draft lifecycle: compose displays the backing path without making it editable" $ \step -> do
+    notmuchcfg <- view envNotmuchConfig
+    path <- liftIO $ insertLifecycleDraft notmuchcfg
+    session <- view envSessionName
+    _ <- liftIO $ readProcess_ $ proc "tmux"
+      ["resize-window", "-t", session, "-x", "240", "-y", "40"]
+    startApplication
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "Recoverable lifecycle draft body")
+    sendKeys "e" (Substring "Compose | Part") >>= put
+
+    step "display the full path of the actual recoverable draft"
+    assertSubstringS "Draft:"
+    assertSubstringS (B.pack path)
+    assertConditionS (Not (Substring "Compose: Draft"))
+
+    step "normal header editing leaves the displayed path and backing file unchanged"
+    sendKeys "s" (Substring "Compose: Subject")
+    sendKeys "C-u" Unconditional
+    sendLine "Edited subject with read-only draft path" (Substring "Compose | Part") >>= put
+    assertSubstringS (B.pack path)
+    maildir <- view envMaildir
+    actualPath <- liftIO $ singleDraftFile (maildir </> "Drafts")
+    liftIO $ assertEqual "header editing cannot change the backing path" path actualPath
+
+
+testConfiguredDraftFolder :: PurebredTestCase
+testConfiguredDraftFolder =
+  purebredTmuxSession "draft lifecycle: configured folder stores and resumes the displayed backing file" $ \step -> do
+    confdir <- view envConfigDir
+    let folder = "Work in progress"
+    step "configure a single draft folder name containing spaces"
+    liftIO $ do
+      config <- T.decodeUtf8 <$> B.readFile (confdir </> "purebred.hs")
+      let marker = "        . set (confComposeView . cvSendMailCmd)"
+      assertEqual "configuration insertion point" 1 (Text.count marker config)
+      B.writeFile (confdir </> "purebred.hs") $ T.encodeUtf8 $
+        Text.replace marker
+          ("        . set (confNotmuch . nmDraftFolder) \"" <> Text.pack folder <> "\"\n" <> marker)
+          config
+      precompileConfig confdir
+    session <- view envSessionName
+    _ <- liftIO $ readProcess_ $ proc "tmux"
+      ["resize-window", "-t", session, "-x", "240", "-y", "40"]
+    startApplication
+    composeNewMail step
+    maildir <- view envMaildir
+    let drafts = maildir </> folder
+
+    step "persist the complete message in the configured folder and display its path"
+    path <- liftIO $ singleDraftFile drafts
+    assertMailSuccessfullyParsed path
+    saved <- liftIO $ B.readFile path
+    assertSubstr "This is a test body" (B.unpack saved)
+    assertSubstringS "Draft:"
+    assertSubstringS (B.pack path)
+    liftIO $ assertEqual "the default folder has no duplicate draft" [] =<< draftFiles (maildir </> "Drafts")
+
+    step "keep and resume without changing the backing file"
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    findMail step "tag:draft"
+    sendKeys "Enter" (Substring "This is a test body")
+    sendKeys "e" (Substring "Compose | Part") >>= put
+    assertSubstringS (B.pack path)
+    resumedPath <- liftIO $ singleDraftFile drafts
+    liftIO $ assertEqual "configured folder survives resumption" path resumedPath
+    sendKeys "y" (Substring "Query")
+    liftIO $ assertEqual "successful send cleans the configured folder" [] =<< draftFiles drafts
+
+
+insertLifecycleDraft :: FilePath -> IO FilePath
+insertLifecycleDraft notmuchcfg = do
+  let mail = B.unlines
+        [ "From: Joe Bloggs <joe@foo.test>"
+        , "To: user@to.test"
+        , "Subject: Recoverable lifecycle draft"
+        , "Message-ID: <draft-lifecycle@example.test>"
+        , "X-Purebred-ComposeIntent: NewMail"
+        , "MIME-Version: 1.0"
+        , "Content-Type: text/plain; charset=us-ascii"
+        , ""
+        , "Recoverable lifecycle draft body"
+        ]
+  _ <- readProcess_ $ setStdin (byteStringInput (LB.fromStrict mail)) $
+    proc "notmuch"
+      ["--config=" <> notmuchcfg, "insert", "--folder", "Drafts", "--create-folder", "+draft"]
+  paths <- B.lines . LB.toStrict <$> readProcessStdout_ (proc "notmuch"
+    ["--config=" <> notmuchcfg, "search", "--output=files", "id:draft-lifecycle@example.test"])
+  case paths of
+    [path] -> pure (B.unpack path)
+    _ -> assertFailure "expected exactly one indexed lifecycle draft" *> pure ""
+
+draftFiles :: FilePath -> IO [FilePath]
+draftFiles folder = concat <$> traverse filesIn ["new", "cur"]
+  where
+    filesIn subdir = do
+      let dir = folder </> subdir
+      exists <- doesDirectoryExist dir
+      if exists then map (dir </>) <$> listDirectory dir else pure []
+
+singleDraftFile :: FilePath -> IO FilePath
+singleDraftFile folder = do
+  paths <- draftFiles folder
+  case paths of
+    [path] -> pure path
+    _ -> assertFailure ("expected one backing draft, found: " <> show paths) *> pure ""
+
+
 testKeepDraftPreservesCompositionOnFailure :: PurebredTestCase
 testKeepDraftPreservesCompositionOnFailure =
   purebredTmuxSession "failed draft save preserves composition for retry" $ \step -> do
     startApplication
     composeNewMail step
     maildir <- view envMaildir
-    let drafts = maildir </> "Drafts" </> "new"
-        heldDrafts = maildir </> "Drafts" </> "held-new"
+    let drafts = maildir </> "Drafts" </> "cur"
+        heldDrafts = maildir </> "Drafts" </> "held-cur"
+        staging = maildir </> "Drafts" </> "tmp"
+    stagingBefore <- liftIO $ sort <$> listDirectory staging
 
     step "block draft saving with a file in place of the draft directory"
     liftIO $ do
@@ -428,11 +710,13 @@ testKeepDraftPreservesCompositionOnFailure =
 
     step "attempt to keep the draft"
     sendKeys "q" (Substring "Keep draft?")
-    sendKeys "Enter" (Substring "Drafts/new") >>= put
+    sendKeys "Enter" (Substring "ProcessError") >>= put
     assertSubstringS "From: \"Joe Bloggs\" <joe@foo.test>"
     assertSubstringS "To: user@to.test"
     assertSubstringS "Subject: Draft mail subject"
     assertSubstringS "text/plain"
+    stagingAfter <- liftIO $ sort <$> listDirectory staging
+    liftIO $ assertEqual "failed save removes its staging file" stagingBefore stagingAfter
 
     step "restore the draft directory and retry saving"
     liftIO $ do
@@ -495,7 +779,7 @@ testKeepDraftPreservesInvalidAddresses =
     sendKeys "q" (Substring "Keep draft?")
     sendKeys "Enter" (Substring "Draft saved")
     maildir <- view envMaildir
-    assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+    _ <- liftIO $ singleDraftFile (maildir </> "Drafts")
 
     step "reopen the saved draft"
     sendKeys ":" (Substring "Search mail")
@@ -540,7 +824,7 @@ testKeepDraftPreservesUnicodeAddresses =
     sendKeys "q" (Substring "Keep draft?")
     sendKeys "Enter" (Substring "Draft saved")
     maildir <- view envMaildir
-    assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+    _ <- liftIO $ singleDraftFile (maildir </> "Drafts")
 
     step "reopen the draft and retain both recipients in every field"
     sendKeys ":" (Substring "Search mail")
@@ -951,6 +1235,7 @@ testReplyTagPreservesChangesAndSupportsUndoRedo =
 
     step "change the original's tags while the reply is in progress"
     sendKeys "Enter" (Substring body)
+    sendKeys "Up" (Substring "From: sender@example.test")
     sendKeys "`" (Substring "Tag current message")
     sendLine "+while-composing" (Not (Substring "Labels:")) >>= put
     assertSubstringS "while-composing"
@@ -1064,11 +1349,12 @@ testSendMail =
           sendKeys ": x\r" (Regex ("text/plain; charset=us-ascii[[:space:]]" <> buildAnsiRegex [] ["34"] ["49"] <> "[[:space:]]+"))
 
           -- pre-check before we sent:
-          --   * Drafts is empty before sending
+          --   * Drafts contains a recoverable copy before sending
           --   * Sent folder doesn't exist yet
           --
-          step "Drafts is empty before sending"
-          assertFileAmountInMaildir (mdir </> "Drafts" </> "new") 0
+          step "Drafts contains one recoverable copy before sending"
+          draftPath <- liftIO $ singleDraftFile (mdir </> "Drafts")
+          assertMailSuccessfullyParsed draftPath
 
           step "Sent folder doesn't exist yet"
           files <- liftIO $ listDirectory mdir
@@ -1098,7 +1384,8 @@ testSendMail =
 
           -- check that a copy of the sent mail has been copied to our Maildir
           step "Drafts directory is empty"
-          assertFileAmountInMaildir (mdir </> "Drafts" </> "new") 0
+          liftIO $ assertEqual "successful sending removes the backing draft" []
+            =<< draftFiles (mdir </> "Drafts")
 
           step "Sent directory has a new entry"
           assertFileAmountInMaildir (mdir </> "Sent" </> "cur") 1
@@ -1313,7 +1600,7 @@ testEditAsNewDecodesNonASCIIHeaders =
     mapM_ (\message -> liftIO $ readProcess_ $
       setStdin (byteStringInput (LB.fromStrict message)) $
         proc "notmuch"
-          ["--config=" <> notmuchcfg, "insert", "--folder", "utf8", "--create-folder", "+draft"])
+          ["--config=" <> notmuchcfg, "insert", "--folder", "Drafts", "--create-folder", "+draft"])
       [original, selectedDraft]
     startApplication
     findMail step "id:edit-as-new-utf8@example.test"
@@ -1333,17 +1620,21 @@ testEditAsNewDecodesNonASCIIHeaders =
     assertSubstringS $ T.encodeUtf8 "Bcc: \"Róman Joost\" <bcc@example.test>"
     assertSubstringS $ T.encodeUtf8 "Subject: Résumé"
 
-    step "only the displayed draft is consumed"
-    mapM_ (\(messageId, expected) -> do
-      count <- liftIO $ readProcessStdout_ $ proc "notmuch"
-        ["--config=" <> notmuchcfg, "count", "id:" <> messageId]
-      liftIO $ assertEqual ("remaining draft: " <> messageId) expected count)
-      [ ("edit-as-new-utf8@example.test", "0\n")
-      , ("edit-as-new-selected@example.test", "1\n")
-      ]
+    let assertRemainingDrafts displayedCount =
+          mapM_ (\(messageId, expected) -> do
+            count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+              ["--config=" <> notmuchcfg, "count", "tag:draft and id:" <> messageId]
+            liftIO $ assertEqual ("remaining draft: " <> messageId) expected count)
+            [ ("edit-as-new-utf8@example.test", displayedCount)
+            , ("edit-as-new-selected@example.test", "1\n")
+            ]
+    step "both displayed and selected drafts remain indexed while composing"
+    assertRemainingDrafts "1\n"
 
     step "send mail"
     sendKeys "y" (Substring "Query")
+    step "successful sending removes only the displayed draft from the draft index"
+    assertRemainingDrafts "0\n"
     testdir <- view envConfigDir
     sent <- liftIO $ B.readFile (testdir </> "sentMail")
     liftIO $ case (parseMail original, parseMail sent) of
@@ -1358,6 +1649,100 @@ testEditAsNewDecodesNonASCIIHeaders =
           (Text.stripEnd <$> view (headerSubject defaultCharsets) actual)
       (Left err, _) -> assertFailure $ "original message: " <> err
       (_, Left err) -> assertFailure $ "sent message: " <> err
+
+
+testInboxEditAsNew :: [PurebredTestCase]
+testInboxEditAsNew =
+  [ purebredTmuxSession ("inbox edit as new: " <> action <> " removes only the new draft") $ \step -> do
+      notmuchcfg <- view envNotmuchConfig
+      maildir <- view envMaildir
+      let sourceId = "inbox-edit-as-new@example.test"
+          body = "Original inbox body must survive"
+          editedBody = "Separate draft body after editing"
+          original = B.unlines
+            [ "From: sender@example.test"
+            , "To: recipient@example.test"
+            , "Subject: Inbox edit-as-new lifecycle"
+            , "Date: Thu, 31 Dec 2026 10:00:00 +0000"
+            , "Message-ID: <" <> B.pack sourceId <> ">"
+            , "MIME-Version: 1.0"
+            , "Content-Type: text/plain; charset=us-ascii"
+            , "Content-Disposition: inline"
+            , ""
+            , body
+            ]
+      step "insert a non-draft inbox message and record its actual file"
+      _ <- liftIO $ readProcess_ $ setStdin (byteStringInput (LB.fromStrict original)) $
+        proc "notmuch"
+          [ "--config=" <> notmuchcfg, "insert", "--folder", "Inbox"
+          , "--create-folder", "+inbox", "-draft", "-unread"
+          ]
+      sourcePath <- liftIO $ do
+        paths <- B.lines . LB.toStrict <$> readProcessStdout_ (proc "notmuch"
+          ["--config=" <> notmuchcfg, "search", "--output=files", "id:" <> sourceId])
+        case paths of
+          [path] -> pure (B.unpack path)
+          _ -> assertFailure "expected exactly one inbox source file" *> pure ""
+      sourceBytes <- liftIO $ B.readFile sourcePath
+      let assertOriginalUnchanged = liftIO $ do
+            assertEqual "original inbox file still exists" True =<< doesFileExist sourcePath
+            assertEqual "original inbox bytes are unchanged" sourceBytes =<< B.readFile sourcePath
+            paths <- B.lines . LB.toStrict <$> readProcessStdout_ (proc "notmuch"
+              ["--config=" <> notmuchcfg, "search", "--output=files", "id:" <> sourceId])
+            assertEqual "original inbox file remains indexed" [B.pack sourcePath] paths
+            count <- readProcessStdout_ $ proc "notmuch"
+              [ "--config=" <> notmuchcfg, "count"
+              , "id:" <> sourceId <> " and tag:inbox and not tag:draft"
+              ]
+            assertEqual "original remains an inbox message, not a draft" "1\n" count
+      startApplication
+      findMail step ("id:" <> sourceId)
+      sendKeys "Enter" (Substring body)
+      sendKeys "e" (Substring "Compose | Part")
+      assertOriginalUnchanged
+
+      step "edit the copied body and automatically save a separate complete draft"
+      sendKeys "e" (Substring body)
+      sendKeys ("Go" <> B.unpack editedBody) (Substring editedBody)
+      sendKeys "Escape" Unconditional
+      sendLine ": x" (Substring "Compose | Part")
+      draftPath <- liftIO $ singleDraftFile (maildir </> "Drafts")
+      liftIO $ assertEqual "the draft does not reuse the inbox source path" False
+        (draftPath == sourcePath)
+      assertMailSuccessfullyParsed draftPath
+      saved <- liftIO $ B.readFile draftPath
+      assertSubstr (B.unpack editedBody) (B.unpack saved)
+      indexedDrafts <- liftIO $ B.lines . LB.toStrict <$> readProcessStdout_ (proc "notmuch"
+        ["--config=" <> notmuchcfg, "search", "--output=files", "tag:draft"])
+      liftIO $ assertEqual "only the separate backing draft is indexed as a draft"
+        [B.pack draftPath] indexedDrafts
+      assertOriginalUnchanged
+
+      if shouldSend
+        then do
+          step "send the copied composition"
+          sendKeys "y" (Substring "Query")
+          confdir <- view envConfigDir
+          sent <- liftIO $ B.readFile (confdir </> "sentMail")
+          assertSubstr (B.unpack editedBody) (B.unpack sent)
+        else do
+          step "explicitly discard the copied composition"
+          sendKeys "q" (Substring "Keep draft?")
+          sendKeys "Tab" (Substring "Discard")
+          sendKeys "Enter" (Substring "Query")
+          confdir <- view envConfigDir
+          sent <- liftIO $ doesFileExist (confdir </> "sentMail")
+          liftIO $ assertEqual "discard does not send the copied message" False sent
+
+      step "the original inbox message survives and only the new draft is cleaned up"
+      assertOriginalUnchanged
+      liftIO $ assertEqual "the copied backing draft is removed" []
+        =<< draftFiles (maildir </> "Drafts")
+      draftCount <- liftIO $ readProcessStdout_ $ proc "notmuch"
+        ["--config=" <> notmuchcfg, "count", "tag:draft"]
+      liftIO $ assertEqual "the copied draft is no longer indexed" "0\n" draftCount
+  | (action, shouldSend) <- [("sending", True), ("discarding", False)]
+  ]
 
 
 testEditAsNewDecodingFailureStaysInMailView :: PurebredTestCase

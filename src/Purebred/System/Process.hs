@@ -29,7 +29,8 @@ module Purebred.System.Process
   , draftFileResoure
   , emptyResource
   , runEntityCommand
-  , createDraftFilePath
+  , createDraftTempFilePath
+  , persistentDraftFilePath
   , createSentFilePath
   -- * Resource setup and cleanup
   , ResourceSpec(..)
@@ -300,14 +301,16 @@ emptyResource =
 
 -- | Uses a maildir filename template and stores the temporary file in
 -- the drafts folder.
+-- Note: will not delete filepath on free
+--
 draftFileResoure ::
      (MonadIO m, MonadError Error m)
-  => FilePath -- ^ maildir path
+  => FilePath -- ^ drafts file path
   -> ResourceSpec m FilePath
-draftFileResoure maildir =
+draftFileResoure draftsFilePath =
   ResourceSpec
-    (createDraftFilePath maildir)
-    (tryIO . removeFile)
+    (pure draftsFilePath)
+    (\_ -> pure ())
     (\fp -> tryIO . B.writeFile fp)
 
 -- | Generates a Maildir filename
@@ -337,8 +340,12 @@ getHostname = do
 -- Assumption: We don't cater for the case that the maildir does not exist!
 -- The maildir is the notmuch database directory. If the maildir
 -- wouldn't exist the entire application wouldn't run.
-createDraftFilePath :: (MonadError Error m, MonadIO m) => FilePath -> m FilePath
-createDraftFilePath maildir = touchMaildirFilePath (maildir </> "Drafts" </> "new")
+--
+createDraftTempFilePath :: (MonadError Error m, MonadIO m) => FilePath -> m FilePath
+createDraftTempFilePath draftsFolder = touchMaildirFilePath (draftsFolder </> "tmp")
+
+persistentDraftFilePath :: (MonadError Error m, MonadIO m) => FilePath -> m FilePath
+persistentDraftFilePath draftsFolder = touchMaildirFilePath (draftsFolder </> "cur")
 
 createSentFilePath :: (MonadError Error m, MonadIO m) => FilePath -> m FilePath
 createSentFilePath maildir = touchMaildirFilePath (maildir </> "Sent" </> "cur")

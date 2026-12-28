@@ -53,9 +53,12 @@ attachmentsEditor s =
     in attachmentsHeader <=> attachmentsList
 
 drawHeaders :: AppState -> Widget Name
-drawHeaders s = 
+drawHeaders s =
   let headers' = [ComposeSubject, ComposeBcc, ComposeCc, ComposeTo, ComposeFrom]
-  in padBottom (Pad 1) $ foldr (drawTableRows s) (txt T.empty) headers'
+      draftPath = maybe T.empty T.pack (view (asCompose . cDraftFilePath) s)
+  in padBottom (Pad 1) $
+       foldr (drawTableRows s) (txt T.empty) headers'
+       <=> drawTableRow (txt "Draft:") draftPath
 
 -- | align labels to the right and values to the left, e.g.
 --
@@ -63,10 +66,13 @@ drawHeaders s =
 -- Subject: test
 --
 drawTableRows :: AppState -> Name -> Widget Name -> Widget Name
-drawTableRows s name w = w
-                         <=> vLimit 1
-                         (hLimit 15 (padLeft Max (makeLabel name))
-                          <+> padLeft (Pad 1) (txt (widgetValue name s)))
+drawTableRows s name w = w <=> drawTableRow (makeLabel name) (widgetValue name s)
+
+drawTableRow :: Widget Name -> T.Text -> Widget Name
+drawTableRow label value =
+  vLimit 1
+    (hLimit 15 (padLeft Max label)
+     <+> padLeft (Pad 1) (txt value))
 
 makeLabel :: Name -> Widget Name
 makeLabel ComposeFrom = txt "From:"

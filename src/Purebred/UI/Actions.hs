@@ -117,6 +117,7 @@ module Purebred.UI.Actions (
   , listLengthNotifier
   , initialCompose
   , newComposeFromMail
+  , isDraftPath
   ) where
 
 import Purebred.UI.Actions.Common
@@ -175,7 +176,8 @@ import Purebred.UI.Actions.Compose
   , handleConfirm
   , composeAsNew
   , initialCompose
-  , newComposeFromMail)
+  , newComposeFromMail
+  , isDraftPath)
 import Purebred.UI.Actions.Attachment
   (openAttachment
   , openWithCommand
