@@ -41,6 +41,7 @@ module UAT.Composition
   , testReplyPreservesThreadingHeaders
   , testReplyPreservesThreadingHeadersWithAttachment
   , testReplyMarksOriginalRepliedAfterSend
+  , testReplyDraftMarksOriginalRepliedAfterSend
   , testReplyTagPreservesChangesAndSupportsUndoRedo
   , testReplyRendersNonASCIIHeadersCorrectly
   , testSendFailureHandling
@@ -368,6 +369,18 @@ testKeepDraftMail = purebredTmuxSession "compose mail from draft" $
     step "assert draft exists"
     maildir <- view envMaildir
     assertFileAmountInMaildir (maildir </> "Drafts" </> "new") 1
+
+    step "assert the saved draft records composition intent"
+    files <- liftIO $ listDirectory (maildir </> "Drafts" </> "new")
+    case files of
+      [file] -> do
+        saved <- liftIO $ B.readFile (maildir </> "Drafts" </> "new" </> file)
+        liftIO $ case parseMail saved of
+          Left err -> assertFailure $ "saved draft: " <> err
+          Right msg -> assertEqual "draft has a nonempty composition intent header" True
+            (maybe False (not . B.null . B.strip)
+              (view (headers . at "x-purebred-composeintent") msg))
+      _ -> liftIO $ assertFailure "expected exactly one saved draft"
 
     step "search for draft"
     sendKeys ":" (Regex ("Query: " <> buildAnsiRegex [] ["37"] [] <> "tag:inbox"))
@@ -826,6 +839,75 @@ testReplyMarksOriginalRepliedAfterSend =
     assertConditionS (Regex
       ("\\([0-9]+\\)[[:space:]]+I?r[[:space:]]"
         <> "[^\n]*Replied tag regression"))
+
+
+testReplyDraftMarksOriginalRepliedAfterSend :: PurebredTestCase
+testReplyDraftMarksOriginalRepliedAfterSend =
+  purebredTmuxSession "resumed reply draft marks original replied only after successful send" $ \step -> do
+    let body = "Original body for resumed reply draft"
+        original = B.unlines
+          [ "From: sender@example.test"
+          , "To: joe@foo.test"
+          , "Subject: Resumed reply draft regression"
+          , "Message-ID: <reply-draft-parent@example.test>"
+          , "MIME-Version: 1.0"
+          , "Content-Type: text/plain; charset=us-ascii"
+          , ""
+          , body
+          ]
+    notmuchcfg <- view envNotmuchConfig
+    let assertOriginalRepliedCount expected = do
+          count <- liftIO $ readProcessStdout_ $ proc "notmuch"
+            [ "--config=" <> notmuchcfg, "count"
+            , "id:reply-draft-parent@example.test and tag:replied"
+            ]
+          liftIO $ assertEqual "original message's replied tag" expected count
+    step "insert the original message without the replied tag"
+    _ <- liftIO $ readProcess_ $
+      setStdin (byteStringInput (LB.fromStrict original)) $
+        proc "notmuch"
+          [ "--config=" <> notmuchcfg, "insert", "--folder", "reply-draft"
+          , "--create-folder", "-replied"
+          ]
+    setEnvVarInSession "PUREBRED_SEND_FAIL" "1"
+    startApplication
+    findMail step "id:reply-draft-parent@example.test"
+    sendKeys "Enter" (Substring body)
+
+    step "reply and save the composition as a draft"
+    sendKeys "r" (Substring ("> " <> body))
+    sendLine ": x" (Substring "Compose | Part")
+    sendKeys "q" (Substring "Keep draft?")
+    sendKeys "Enter" (Substring "Draft saved")
+    assertOriginalRepliedCount "0\n"
+
+    step "find and resume the reply draft"
+    sendKeys ":" (Substring "Query:")
+    sendKeys "C-u" Unconditional
+    sendLine "tag:draft" (Substring "1 of 1")
+    sendKeys "Enter" (Substring body)
+    sendKeys "e" (Substring "Compose | Part")
+    assertOriginalRepliedCount "0\n"
+
+    step "a failed send of the resumed draft does not mark the original replied"
+    sendKeys "y" (Substring "PUREBRED_SEND_FAIL")
+    assertOriginalRepliedCount "0\n"
+
+    step "a successful retry preserves threading without exposing draft metadata"
+    sendKeys "y" (Substring "Query")
+    confdir <- view envConfigDir
+    sent <- liftIO $ B.readFile (confdir </> "sentMail")
+    liftIO $ case parseMail sent of
+      Left err -> assertFailure $ "sent reply draft: " <> err
+      Right msg -> do
+        assertEqual "reply identifies the original message"
+          (Just "<reply-draft-parent@example.test>")
+          (B.strip <$> view (headers . at "in-reply-to") msg)
+        assertEqual "draft-only composition intent is not sent"
+          Nothing (view (headers . at "x-purebred-composeintent") msg)
+
+    step "sending the resumed reply marks the original replied"
+    assertOriginalRepliedCount "1\n"
 
 
 testReplyTagPreservesChangesAndSupportsUndoRedo :: PurebredTestCase

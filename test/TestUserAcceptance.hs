@@ -55,6 +55,7 @@ import UAT.Composition
   , testReplyPreservesThreadingHeaders
   , testReplyPreservesThreadingHeadersWithAttachment
   , testReplyMarksOriginalRepliedAfterSend
+  , testReplyDraftMarksOriginalRepliedAfterSend
   , testReplyTagPreservesChangesAndSupportsUndoRedo
   , testFromAddressIsProperlyReset
   , testUserCanAbortMailComposition
@@ -177,6 +178,7 @@ main = do
       , testReplyPreservesThreadingHeaders
       , testReplyPreservesThreadingHeadersWithAttachment
       , testReplyMarksOriginalRepliedAfterSend
+      , testReplyDraftMarksOriginalRepliedAfterSend
       , testReplyTagPreservesChangesAndSupportsUndoRedo
       , testUserCanMoveBetweenThreads
       , testShowsMailEntities

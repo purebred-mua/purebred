@@ -21,6 +21,7 @@ import qualified TestMail
 import qualified TestActions
 import qualified TestProcess
 import qualified TestTagParser
+import qualified TestComposeIntent
 import qualified TestAddressBook
 import qualified TestHaskeline
 import qualified TestReleaseAuthors
@@ -29,6 +30,7 @@ main :: IO ()
 main = defaultMain $ testGroup "unit tests"
   [ TestMail.tests
   , TestTagParser.tests
+  , TestComposeIntent.tests
   , TestActions.tests
   , TestProcess.tests
   , TestAddressBook.addressbookTests

@@ -91,7 +91,7 @@ import Purebred.Types
   , confComposeView, confCharsets, confPlugins, cvSendMailCmd, cvIdentities
   , mvTextWidth, asConfig, storageServer, asThreadsView, asMailView, asCompose, asViews
   , mailTags, mailId)
-import Purebred.Types.Error (Error(SendMailError, ProcessError))
+import Purebred.Types.Error (Error(SendMailError, ProcessError, FileParseError))
 import Purebred.Types.Presentation (BodyPresentation)
 import Purebred.UI.Actions.Common
   (selectedItemHelper, stateSuspendAndResume, switchMode')
@@ -100,6 +100,7 @@ import Purebred.UI.Notifications
 import Purebred.UI.Views (toggleLastVisibleWidget)
 import Purebred.UI.Widgets (statefulEditor, editEditorL)
 import Purebred.Undo (reconcileTags, recordTagChanges)
+import Purebred.Parser.ComposeIntent (serialiseComposeIntent, parseComposeIntent)
 import System.Random (getStdRandom, uniform)
 import qualified Brick
 import qualified Purebred.Storage.Client
@@ -113,6 +114,14 @@ import qualified Data.ByteString.Lazy as LB
 import qualified Brick.Types as T
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
+import Purebred.Storage.Client (messageTagModifyById)
+
+
+-- | Use this header to write our composition intention to serialised
+-- draft mails
+--
+composeIntentHeader :: CI B.ByteString
+composeIntentHeader = "X-Purebred-ComposeIntent"
 
 -- | Reset the composition state for a new mail
 --
@@ -338,7 +347,8 @@ composeAsNew = Action ["edit mail as new"] $ do
             Just _ -> do
               charsets <- use (asConfig . confCharsets)
               runExceptT (do
-                compose <- liftEither $ newComposeFromMail charsets pmail
+                intent <- restoreComposeIntent pmail displayedMail
+                compose <- liftEither $ newComposeFromMail intent charsets pmail
                 specialCaseForDraft displayedMail
                 pure compose)
                 >>= \case
@@ -360,6 +370,30 @@ specialCaseForDraft mail = do
   when (draftTag `elem` view mailTags mail)
     $ Purebred.Storage.Client.mailFilepath mail server
       >>= flip Purebred.Storage.Client.unindexFilePath server
+
+-- | Restore the composition intention like reply from the draft message
+-- If this is not a draft, default to new mail
+--
+restoreComposeIntent
+  :: (MonadIO m, MonadError Error m, MonadState AppState m)
+  => Maybe MIMEMessage
+  -> NotmuchMail
+  -> m ComposeIntent
+restoreComposeIntent draft displayMail = do
+  draftTag <- use (asConfig . confNotmuch . nmDraftTag)
+  restore draft (draftTag `elem` view mailTags displayMail)
+  where
+    restore _ False = pure NewMail
+    restore m True = do
+     let hdr = sequenceA $ preview (_Just . headers . at composeIntentHeader . _Just . to parseComposeIntent) m
+     case hdr of
+       Right Nothing -> pure NewMail
+       Right (Just intent) -> pure intent
+       Left _ -> do
+         server <- use storageServer
+         fp <- Purebred.Storage.Client.mailFilepath displayMail server
+         let errMsg = "Invalid composition intent; draft preserved. Repair or remove X-Purebred-ComposeIntent and retry."
+         throwError (FileParseError fp errMsg)
 
 
 -- | Build the MIMEMessage, sanitize filepaths, serialize and send it
@@ -516,8 +550,8 @@ initialCompose mailboxes =
 
 -- | Set the compose state from an existing mail. This is typically
 -- used for re-editing draft mails.
-newComposeFromMail :: CharsetLookup -> Maybe MIMEMessage -> Either Error Compose
-newComposeFromMail charsets m =
+newComposeFromMail :: ComposeIntent -> CharsetLookup -> Maybe MIMEMessage -> Either Error Compose
+newComposeFromMail intent charsets m =
   let subject = preview (_Just . headerSubject charsets . _Just) m
       decodeAddressNames
         :: CharsetLookup
@@ -558,7 +592,7 @@ newComposeFromMail charsets m =
         (statefulEditor $ E.editorText ComposeSubject (Just 1) (orEmpty subject))
         (L.list ComposeListOfAttachments (view vector attachments') 1)
         initialDraftConfirmDialog
-        NewMail
+        intent
         Active
         (Headers []
           & set headerInReplyTo (maybe [] (view headerInReplyTo) m)
@@ -666,6 +700,7 @@ keepDraft = do
                 parseAddressList (headerCC charsets) (headers . at "cc")
                 & setHeaderWithFallback (view rhBcc hdrs)
                 parseAddressList (headerBCC charsets) (headers . at "bcc")
+                & set (headers . at composeIntentHeader) (Just $ serialiseComposeIntent (view (asCompose . cIntent) s))
   buildMail (view rhSubject hdrs) mailbuilder $ \bs -> do
     server <- use storageServer
     maildir <- use (asConfig . confNotmuch . nmDatabase)
