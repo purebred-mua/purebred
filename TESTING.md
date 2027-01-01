@@ -24,7 +24,7 @@ Writing a new test I think should be mostly straight forward, but be aware of:
 ## Running individual tests
 
 You can limit which tests to run. Tasty provides extensive documentation
-[on the topic](https://github.com/feuerbach/tasty#patterns), but here is an
+[on the topic](https://github.com/UnkindPartition/tasty#patterns), but here is an
 example:
 
     # would only run a user acceptance test with an "error" substring
